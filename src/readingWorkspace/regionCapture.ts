@@ -1,9 +1,7 @@
-import { runIsolatedTask } from "./agentBridge";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { appendAnswer } from "./notes";
 import type { ReaderAdapter } from "./readerAdapter";
-import { renderSafeMarkdown } from "./render";
 import type { ReadingFigure } from "./draftFigures";
 import type { SourceAnchor } from "./types";
 
@@ -44,11 +42,14 @@ export interface RegionCaptureCallbacks {
     work: (signal: AbortSignal) => Promise<void>,
   ) => Promise<void>;
   refreshNotesTab?: () => void;
+  onStateChange?: () => void;
 }
 
 export class RegionCaptureController {
   private overlay?: HTMLElement;
+  private captureCleanup?: () => void;
   private bar?: HTMLElement;
+  private barCleanups: Array<() => void> = [];
   private disposed = false;
 
   constructor(private readonly cb: RegionCaptureCallbacks) {}
@@ -68,11 +69,16 @@ export class RegionCaptureController {
   }
 
   cancelCapture(): void {
+    const hadOverlay = Boolean(this.overlay);
+    this.captureCleanup?.();
+    this.captureCleanup = undefined;
     this.overlay?.remove();
     this.overlay = undefined;
+    if (hadOverlay) this.cb.onStateChange?.();
   }
 
   closeBar(): void {
+    this.barCleanups.splice(0).forEach((fn) => fn());
     this.bar?.remove();
     this.bar = undefined;
   }
@@ -111,10 +117,11 @@ export class RegionCaptureController {
     const cleanupKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
         this.cancelCapture();
-        d.removeEventListener("keydown", cleanupKey, true);
       }
     };
     d.addEventListener("keydown", cleanupKey, true);
+    this.captureCleanup = () =>
+      d.removeEventListener("keydown", cleanupKey, true);
 
     overlay.addEventListener("mousedown", (e) => {
       if (e.button !== 0) return;
@@ -161,6 +168,7 @@ export class RegionCaptureController {
 
     d.documentElement.append(overlay);
     this.overlay = overlay;
+    this.cb.onStateChange?.();
   }
 
   private async captureClientRect(
@@ -247,11 +255,14 @@ export class RegionCaptureController {
     const bar = html(d, "div", undefined, "rw-capture-bar");
     bar.setAttribute("role", "dialog");
     bar.setAttribute("aria-label", "PDF 区域截图操作");
+    bar.style.top = "64px";
+    bar.style.right = "20px";
 
     const head = html(d, "div", undefined, "rw-capture-bar-head");
     head.append(html(d, "strong", `第 ${pageIndex + 1} 页框选截图`));
-    const closeBtn = html(d, "button", "关闭");
+    const closeBtn = html(d, "button", "×");
     closeBtn.type = "button";
+    closeBtn.title = "关闭 (Esc)";
     closeBtn.addEventListener("click", () => this.closeBar());
     head.append(closeBtn);
 
@@ -260,86 +271,99 @@ export class RegionCaptureController {
     previewImg.alt = "PDF 框选区域";
     previewImg.className = "rw-capture-thumb";
 
-    const outputBox = html(d, "div", undefined, "rw-capture-output");
-    outputBox.hidden = true;
-
     const actions = html(d, "div", undefined, "rw-actions");
     const askBtn = html(d, "button", "带图提问 Agent");
     askBtn.type = "button";
     askBtn.addEventListener("click", () => {
-      void this.cb.askWithImage(dataUrl).then(() => this.closeBar());
+      void this.cb
+        .askWithImage(dataUrl)
+        .then(() => this.closeBar())
+        .catch((err) =>
+          this.cb.say(err instanceof Error ? err.message : String(err), true),
+        );
     });
 
-    const latexBtn = html(d, "button", "提取公式 / 文字描述");
+    const latexBtn = html(d, "button", "识别公式为 LaTeX");
     latexBtn.type = "button";
     latexBtn.addEventListener("click", () => {
-      const prompt = [
-        `The user selected a region on PDF page ${pageIndex + 1} (data URI attached length=${dataUrl.length}).`,
-        "Convert any equation or mathematical snippet on this page around the user's focus into clean Markdown + LaTeX (`$...$` / `$$...$$`), or ask the user to attach the screenshot in the main chat if vision is needed.",
-      ].join("\n");
-      void this.cb.runTask("正在解析公式/区域…", async (signal) => {
-        const res = await runIsolatedTask({
-          prompt,
-          signal,
-          allowTools: false,
-          timeoutMs: 90000,
-        });
-        if (!outputBox.isConnected) return;
-        outputBox.hidden = false;
-        outputBox.replaceChildren(renderSafeMarkdown(d, res.text));
-      });
+      void this.cb
+        .askWithImage(
+          dataUrl,
+          `请将这张第 ${pageIndex + 1} 页截图中的数学公式精确转换为标准 LaTeX（行内 \`$...$\` / 块级 \`$$...$$\`），并用中文简述各符号含义。`,
+        )
+        .then(() => this.closeBar())
+        .catch((err) =>
+          this.cb.say(err instanceof Error ? err.message : String(err), true),
+        );
     });
 
     const tableBtn = html(d, "button", "整理为 Markdown 表格");
     tableBtn.type = "button";
     tableBtn.addEventListener("click", () => {
-      void this.cb.runTask("正在转换表格 Markdown…", async () => {
-        await this.cb.askWithImage(
+      void this.cb
+        .askWithImage(
           dataUrl,
           `请将这张第 ${pageIndex + 1} 页的截图中的表格或数据整理为标准 Markdown 表格，保留数值与表头。`,
+        )
+        .then(() => this.closeBar())
+        .catch((err) =>
+          this.cb.say(err instanceof Error ? err.message : String(err), true),
         );
-        this.closeBar();
-      });
     });
 
     const insertBtn = html(d, "button", "插入当前笔记");
     insertBtn.type = "button";
     insertBtn.addEventListener("click", () => {
+      insertBtn.disabled = true;
       void (async () => {
-        const note = await this.cb.ensureNote();
-        if (!note) return;
-        const figId = `region-${Date.now()}`;
-        const bytes = dataUrlToPngBytes(dataUrl);
-        const [width, height] = pngDimensions(bytes);
-        const sha256 = await sha256Hex(bytes);
-        const figures = new Map<string, ReadingFigure>([
-          [
-            figId,
-            {
-              id: figId,
-              bytes,
-              sha256,
-              title: `PDF 第 ${pageIndex + 1} 页框选图`,
-              width,
-              height,
-              previewURL: dataUrl,
-            },
-          ],
-        ]);
-        await appendAnswer(
-          note,
-          `[[figure:${figId}]]\n\n> 第 ${pageIndex + 1} 页区域截图`,
-          `第 ${pageIndex + 1} 页区域截图`,
-          figures,
-        );
-        this.cb.refreshNotesTab?.();
-        this.cb.say("截图已插入当前笔记");
-        this.closeBar();
+        try {
+          const note = await this.cb.ensureNote();
+          if (!note) {
+            insertBtn.disabled = false;
+            return;
+          }
+          const figId = `region-${Date.now()}`;
+          const bytes = dataUrlToPngBytes(dataUrl);
+          const [width, height] = pngDimensions(bytes);
+          const sha256 = await sha256Hex(bytes);
+          const figures = new Map<string, ReadingFigure>([
+            [
+              figId,
+              {
+                id: figId,
+                bytes,
+                sha256,
+                title: `PDF 第 ${pageIndex + 1} 页框选图`,
+                width,
+                height,
+                previewURL: dataUrl,
+              },
+            ],
+          ]);
+          await appendAnswer(
+            note,
+            `[[figure:${figId}]]\n\n> 第 ${pageIndex + 1} 页区域截图`,
+            `第 ${pageIndex + 1} 页区域截图`,
+            figures,
+          );
+          this.cb.refreshNotesTab?.();
+          this.cb.say("截图已插入当前笔记");
+          this.closeBar();
+        } catch (err) {
+          insertBtn.disabled = false;
+          this.cb.say(err instanceof Error ? err.message : String(err), true);
+        }
       })();
     });
 
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") this.closeBar();
+    };
+    d.addEventListener("keydown", onEsc, true);
+    this.barCleanups.push(() => d.removeEventListener("keydown", onEsc, true));
+
     actions.append(askBtn, latexBtn, tableBtn, insertBtn);
-    bar.append(head, previewImg, actions, outputBox);
+    bar.append(head, previewImg, actions);
     d.documentElement.append(bar);
     this.bar = bar;
   }

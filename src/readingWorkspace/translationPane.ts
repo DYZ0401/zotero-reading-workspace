@@ -343,6 +343,18 @@ export class TranslationPane {
           unitEl?.dataset.unitId || "",
           event,
         );
+        return;
+      }
+      if (
+        isFeatureEnabled("linkedAnnotations") &&
+        !target?.closest?.("button,a,input,select") &&
+        this.host.ownerDocument.defaultView?.getSelection()?.isCollapsed !==
+          false
+      ) {
+        const savedEl = target?.closest?.(
+          ".rw-reading-unit.rw-saved-annotation",
+        ) as HTMLElement | null;
+        if (savedEl) this.openSavedAnnotationPopover(savedEl);
       }
     });
     const startSelection = (event: MouseEvent) => {
@@ -846,10 +858,21 @@ export class TranslationPane {
     const cancel = d.createElementNS(NS, "button") as HTMLButtonElement;
     cancel.type = "button";
     cancel.textContent = "取消";
-    cancel.addEventListener("click", () => {
+    const closeEditor = () => {
+      d.removeEventListener("keydown", onEsc, true);
+      d.removeEventListener("pointerdown", onOutside, true);
       pop.remove();
-      this.commentPopover = undefined;
-    });
+      if (this.commentPopover === pop) this.commentPopover = undefined;
+    };
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") closeEditor();
+    };
+    const onOutside = (e: PointerEvent) => {
+      if (!e.composedPath().includes(pop)) closeEditor();
+    };
+    d.addEventListener("keydown", onEsc, true);
+    d.addEventListener("pointerdown", onOutside, true);
+    cancel.addEventListener("click", closeEditor);
     save.addEventListener("click", () => {
       save.disabled = true;
       status.textContent = "保存中…";
@@ -857,8 +880,7 @@ export class TranslationPane {
         .updateAnnotationComment(key, input.value.trim())
         .then(() => {
           this.onAnnotationCommentChange?.();
-          pop.remove();
-          this.commentPopover = undefined;
+          closeEditor();
         })
         .catch((err) => {
           save.disabled = false;
@@ -878,6 +900,137 @@ export class TranslationPane {
     pop.style.top = `${Math.max(8, Math.min(rect.bottom + 6, w.innerHeight - box.height - 12))}px`;
     this.commentPopover = pop;
     input.focus();
+  }
+  private openSavedAnnotationPopover(unitEl: HTMLElement): void {
+    const unitId = unitEl.dataset.unitId || "";
+    const rows = unitId ? this.savedAnnotations.get(unitId) || [] : [];
+    if (!rows.length) return;
+    const d = this.host.ownerDocument;
+    const w = d.defaultView!;
+    const text = unitEl.textContent || "";
+    const ids = [unitId];
+    this.selectionKey = JSON.stringify([ids, text]);
+    this.hint(ids);
+    void this.selected(ids, text, "select").catch(this.fail);
+
+    this.popup?.remove();
+    const menu = d.createElementNS(NS, "div") as HTMLElement;
+    menu.className = "rw-selection-menu rw-annotation-click-menu";
+    menu.setAttribute("role", "dialog");
+    menu.setAttribute("aria-label", "管理已保存的原文标注");
+
+    const title = d.createElementNS(NS, "div") as HTMLElement;
+    title.className = "rw-annotation-click-title";
+    const heading = d.createElementNS(NS, "span") as HTMLElement;
+    heading.textContent = `已保存的原文标注 (${rows.length})`;
+    const titleActions = d.createElementNS(NS, "span") as HTMLElement;
+    titleActions.className = "rw-actions";
+    const locateBtn = d.createElementNS(NS, "button") as HTMLButtonElement;
+    locateBtn.type = "button";
+    locateBtn.textContent = "查看原文";
+    locateBtn.addEventListener("click", () => {
+      void this.selected(ids, text, "locate").catch(this.fail);
+      menu.remove();
+      if (this.popup === menu) this.popup = undefined;
+    });
+    const closeBtn = d.createElementNS(NS, "button") as HTMLButtonElement;
+    closeBtn.type = "button";
+    closeBtn.textContent = "×";
+    closeBtn.title = "关闭 (Esc)";
+    closeBtn.addEventListener("click", () => this.clearTextSelection());
+    titleActions.append(locateBtn, closeBtn);
+    title.append(heading, titleActions);
+    menu.append(title);
+
+    const status = d.createElementNS(NS, "div") as HTMLElement;
+    status.className = "rw-annotation-status";
+    status.setAttribute("role", "status");
+
+    for (const row of rows) {
+      const colorName =
+        annotationColors.find(([, v]) => v === row.color)?.[0] || row.color;
+      const typeName = row.type === "highlight" ? "高亮" : "下划线";
+      const line = d.createElementNS(NS, "div") as HTMLElement;
+      line.className = "rw-annotation-click-row";
+
+      const badge = d.createElementNS(NS, "span") as HTMLElement;
+      badge.className = "rw-annotation-click-label";
+      badge.style.setProperty("--rw-annotation-color", row.color);
+      const swatch = d.createElementNS(NS, "span") as HTMLElement;
+      swatch.className = "rw-annotation-swatch";
+      swatch.style.background = row.color;
+      const labelText = d.createElementNS(NS, "span") as HTMLElement;
+      labelText.textContent = `${colorName}${typeName}`;
+      badge.append(swatch, labelText);
+      line.append(badge);
+
+      if (row.comment?.trim()) {
+        const commentPreview = d.createElementNS(NS, "div") as HTMLElement;
+        commentPreview.className = "rw-annotation-click-comment";
+        commentPreview.textContent = row.comment.trim();
+        line.append(commentPreview);
+      }
+
+      const btns = d.createElementNS(NS, "span") as HTMLElement;
+      btns.className = "rw-annotation-click-actions";
+
+      const commentBtn = d.createElementNS(NS, "button") as HTMLButtonElement;
+      commentBtn.type = "button";
+      commentBtn.textContent = row.comment ? "编辑批注" : "批注";
+      commentBtn.addEventListener("click", () => {
+        this.openCommentEditor(row.key, row.comment || "", commentBtn);
+      });
+
+      const removeBtn = d.createElementNS(NS, "button") as HTMLButtonElement;
+      removeBtn.type = "button";
+      removeBtn.className = "rw-annotation-remove danger";
+      removeBtn.style.setProperty("--rw-annotation-color", row.color);
+      removeBtn.textContent = "取消标注";
+      removeBtn.addEventListener("click", () => {
+        removeBtn.disabled = true;
+        status.textContent = "取消中…";
+        void this.selected(ids, text, `remove-annotation:${row.key}`)
+          .then(() => {
+            menu.remove();
+            if (this.popup === menu) this.popup = undefined;
+          })
+          .catch((err) => {
+            removeBtn.disabled = false;
+            status.textContent =
+              err instanceof Error ? err.message : "取消失败，请重试";
+            this.fail(err);
+          });
+      });
+
+      btns.append(commentBtn, removeBtn);
+      line.append(btns);
+      menu.append(line);
+    }
+
+    menu.append(status);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") {
+        d.removeEventListener("keydown", onEsc, true);
+        this.clearTextSelection();
+      }
+    };
+    d.addEventListener("keydown", onEsc, true);
+    const origRemove = menu.remove.bind(menu);
+    menu.remove = () => {
+      d.removeEventListener("keydown", onEsc, true);
+      origRemove();
+    };
+    d.documentElement.append(menu);
+    const rect = unitEl.getBoundingClientRect();
+    const box = menu.getBoundingClientRect();
+    menu.style.left = `${Math.max(8, Math.min(rect.left, w.innerWidth - box.width - 12))}px`;
+    const maxTop = Math.max(8, w.innerHeight - box.height - 8);
+    const preferredTop =
+      rect.bottom + box.height + 10 < w.innerHeight
+        ? rect.bottom + 6
+        : rect.top - box.height - 6;
+    menu.style.top = `${Math.max(8, Math.min(preferredTop, maxTop))}px`;
+    this.popup = menu;
   }
   private applySavedAnnotations(id: string, element: HTMLElement): void {
     const rows = this.savedAnnotations.get(id) || [],
@@ -1203,8 +1356,18 @@ export class TranslationPane {
   }
   private captureSelection() {
     const selection = this.host.ownerDocument.defaultView?.getSelection();
-    if (!selection || !this.ownsSelection() || !selection.toString().trim())
-      return;
+    if (!selection || !this.ownsSelection()) return;
+    if (!selection.toString().trim() && selection.rangeCount > 0) {
+      // Force Gecko frame construction for newly scrolled/resized blocks
+      // before serializing selection text and popup coordinates.
+      selection.getRangeAt(0).getBoundingClientRect();
+    }
+    const text =
+      selection.toString() ||
+      Array.from({ length: selection.rangeCount }, (_, i) =>
+        selection.getRangeAt(i).toString(),
+      ).join("");
+    if (!text.trim()) return;
     const ids = [...this.units]
       .filter(([_id, el]) => {
         for (let i = 0; i < selection.rangeCount; i++)
@@ -1213,7 +1376,6 @@ export class TranslationPane {
       })
       .map(([id]) => id);
     if (!ids.length) return;
-    const text = selection.toString();
     const key = JSON.stringify([ids, text]);
     if (key !== this.selectionKey) {
       this.selectionKey = key;
@@ -1302,8 +1464,13 @@ export class TranslationPane {
     d.documentElement.append(menu);
     const width = menu.getBoundingClientRect().width,
       height = menu.getBoundingClientRect().height;
+    const maxTop = Math.max(8, d.defaultView!.innerHeight - height - 8);
+    const preferredTop =
+      rect.bottom + height + 8 < d.defaultView!.innerHeight
+        ? rect.bottom + 8
+        : rect.top - height - 8;
     menu.style.left = `${Math.max(8, Math.min(rect.left, d.defaultView!.innerWidth - width - 8))}px`;
-    menu.style.top = `${rect.bottom + height + 8 < d.defaultView!.innerHeight ? rect.bottom + 8 : Math.max(8, rect.top - height - 8)}px`;
+    menu.style.top = `${Math.max(8, Math.min(preferredTop, maxTop))}px`;
     this.popup = menu;
   }
   private annotationMenu(menu: HTMLElement, ids: string[], text: string) {
@@ -1589,6 +1756,9 @@ export class TranslationPane {
       );
     }
     return this.blockAnchors;
+  }
+  pageStops() {
+    return this.scrollAnchors();
   }
   private anchor(): ArticleAnchor | undefined {
     if (!this.scroller.clientWidth || !this.blockOrder.length)

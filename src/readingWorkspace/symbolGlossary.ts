@@ -229,8 +229,15 @@ export class SymbolGlossaryController {
   private entries: SymbolEntry[] = [];
   private tooltip?: HTMLElement;
   private drawer?: HTMLElement;
+  private drawerEsc?: () => void;
   private hideTimer?: number;
   private disposed = false;
+
+  get isDrawerOpen(): boolean {
+    return Boolean(this.drawer?.isConnected);
+  }
+
+  onDrawerChange?: () => void;
 
   constructor(
     private readonly host: HTMLElement,
@@ -315,11 +322,18 @@ export class SymbolGlossaryController {
     );
   }
 
+  private closeDrawer(): void {
+    this.drawerEsc?.();
+    this.drawerEsc = undefined;
+    this.drawer?.remove();
+    this.drawer = undefined;
+    this.onDrawerChange?.();
+  }
+
   toggleDrawer(): void {
     if (!isFeatureEnabled("symbolGlossary")) return;
     if (this.drawer?.isConnected) {
-      this.drawer.remove();
-      this.drawer = undefined;
+      this.closeDrawer();
       return;
     }
     const d = this.host.ownerDocument;
@@ -327,7 +341,13 @@ export class SymbolGlossaryController {
     drawer.setAttribute("aria-label", "本文数学符号速查表");
     this.drawer = drawer;
     d.documentElement.append(drawer);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") this.closeDrawer();
+    };
+    d.addEventListener("keydown", onEsc, true);
+    this.drawerEsc = () => d.removeEventListener("keydown", onEsc, true);
     this.renderDrawer();
+    this.onDrawerChange?.();
   }
 
   private renderDrawer(query = ""): void {
@@ -344,6 +364,8 @@ export class SymbolGlossaryController {
     enrichBtn.addEventListener("click", () => {
       if (!this.doc) return;
       const doc = this.doc;
+      enrichBtn.disabled = true;
+      enrichBtn.textContent = "AI 提取中…";
       void this.runTask("AI 正在整理论文符号表…", async (signal) => {
         const next = await enrichSymbolGlossaryWithAI(
           doc,
@@ -354,14 +376,17 @@ export class SymbolGlossaryController {
         this.entries = next;
         await saveSymbolGlossary(doc.paper, next);
         this.renderDrawer(search.value);
+      }).finally(() => {
+        if (enrichBtn.isConnected) {
+          enrichBtn.disabled = false;
+          enrichBtn.textContent = "AI 补全符号";
+        }
       });
     });
     const closeBtn = html(d, "button", "×");
     closeBtn.type = "button";
-    closeBtn.addEventListener("click", () => {
-      drawer.remove();
-      this.drawer = undefined;
-    });
+    closeBtn.title = "关闭 (Esc)";
+    closeBtn.addEventListener("click", () => this.closeDrawer());
     actions.append(enrichBtn, closeBtn);
     head.append(actions);
 
@@ -434,7 +459,6 @@ export class SymbolGlossaryController {
   dispose(): void {
     this.disposed = true;
     this.hideTooltip();
-    this.drawer?.remove();
-    this.drawer = undefined;
+    this.closeDrawer();
   }
 }

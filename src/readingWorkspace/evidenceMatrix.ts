@@ -379,6 +379,18 @@ export function renderEvidenceMatrixWidget(ctx: MatrixWidgetContext): void {
 
     controls.append(
       presetSelect,
+      ctx.button("+ 自定义列", async () => {
+        const label = doc.defaultView
+          ?.prompt?.("输入新增对比列标题：", "")
+          ?.trim();
+        if (!label) return;
+        const id = `custom_${fingerprint(label + Date.now()).slice(0, 8)}`;
+        curState.presetId = "custom";
+        curState.columns.push({ id, label, promptHint: label });
+        await saveEvidenceMatrix(curState);
+        renderInner();
+        ctx.say(`已添加对比列「${label}」`);
+      }),
       ctx.button("本地填充当前论文", async () => {
         if (!readingDoc) throw new Error("当前论文正文尚未就绪。");
         for (const col of curState.columns) {

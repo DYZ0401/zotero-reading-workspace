@@ -174,8 +174,13 @@ export class SkimTriageController {
   private bar?: HTMLElement;
   private activeFacet: "none" | "method" | "result" | "limit" | "all" = "none";
   private briefMarkdown = "";
+  onOpenChange?: () => void;
 
   constructor(private readonly opts: SkimTriageControllerOptions) {}
+
+  get isOpen(): boolean {
+    return Boolean(this.bar?.isConnected);
+  }
 
   setDocument(doc: ReadingDocument | undefined): void {
     this.doc = doc;
@@ -197,6 +202,7 @@ export class SkimTriageController {
     this.bar = bar;
     this.opts.host.prepend(bar);
     this.render();
+    this.onOpenChange?.();
   }
 
   close(): void {
@@ -204,6 +210,7 @@ export class SkimTriageController {
     this.applyFacetClasses();
     this.bar?.remove();
     this.bar = undefined;
+    this.onOpenChange?.();
   }
 
   private applyFacetClasses(): void {
@@ -281,10 +288,17 @@ export class SkimTriageController {
       const has = Boolean(target.hasTag?.(t.tag));
       btn.dataset.active = String(has);
       btn.addEventListener("click", () => {
-        void applyZoteroTriageTag(this.opts.attachment, t.tag).then(() => {
-          this.opts.say(`已打标 ${t.tag}`);
-          this.render();
-        });
+        void applyZoteroTriageTag(this.opts.attachment, t.tag)
+          .then(() => {
+            this.opts.say(`已打标 ${t.tag}`);
+            this.render();
+          })
+          .catch((err) =>
+            this.opts.say(
+              err instanceof Error ? err.message : String(err),
+              true,
+            ),
+          );
       });
       tagRow.append(btn);
     }

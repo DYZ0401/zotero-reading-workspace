@@ -171,12 +171,24 @@ function showQuickLookupCard(
   const head = html(d, "div", undefined, "rw-ref-popover-head");
   head.append(html(d, "strong", term.slice(0, 48)));
   const abort = new (w as any).AbortController() as AbortController;
+  const cleanup = () => {
+    abort.abort();
+    d.removeEventListener("keydown", onEsc, true);
+    d.removeEventListener("pointerdown", onOutside, true);
+    card.remove();
+  };
+  const onEsc = (e: KeyboardEvent) => {
+    if (e.key === "Escape") cleanup();
+  };
+  const onOutside = (e: PointerEvent) => {
+    if (!e.composedPath().includes(card)) cleanup();
+  };
+  d.addEventListener("keydown", onEsc, true);
+  d.addEventListener("pointerdown", onOutside, true);
   const closeBtn = html(d, "button", "×");
   closeBtn.type = "button";
-  closeBtn.addEventListener("click", () => {
-    abort.abort();
-    card.remove();
-  });
+  closeBtn.title = "关闭 (Esc)";
+  closeBtn.addEventListener("click", cleanup);
   head.append(closeBtn);
 
   const resultBox = html(d, "div", "正在查词翻译…", "rw-quick-lookup-body");
@@ -189,7 +201,7 @@ function showQuickLookupCard(
   addGlossaryBtn.addEventListener("click", () => {
     void hooks
       .onAddGlossary(term, lastTranslation)
-      .then(() => card.remove())
+      .then(cleanup)
       .catch((e) =>
         hooks.say(e instanceof Error ? e.message : String(e), true),
       );

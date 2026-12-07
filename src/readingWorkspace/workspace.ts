@@ -141,6 +141,11 @@ export class ReadingWorkspace {
   private skimTriage: SkimTriageController;
   private readingQueue?: ReadingQueueState;
   private queueHost: HTMLElement;
+  private skimBtn!: HTMLButtonElement;
+  private captureBtn!: HTMLButtonElement;
+  private symbolBtn!: HTMLButtonElement;
+  private chatBtn!: HTMLButtonElement;
+  private noteBtn!: HTMLButtonElement;
   private toolbarFeatureButtons = new Map<
     import("./featureFlags").ReadingFeatureKey,
     HTMLElement[]
@@ -295,34 +300,36 @@ export class ReadingWorkspace {
         ) || [];
       estimate.textContent = `待译 ${pending.length} 句组 · 原文约 ${pending.reduce((sum, u) => sum + estimateTokens(u.quote), 0).toLocaleString()} token\n${articleEngineLabel()} · 含提示词与输出的实际用量见详情`;
     });
-    const skimBtn = this.button("30秒速览", () => this.skimTriage.toggleBar());
-    skimBtn.title = "零全文翻译 30 秒速览分诊与 Zotero 标签";
-    const captureBtn = this.button("框选提问", () =>
+    this.skimBtn = this.button("30秒速览", () => this.skimTriage.toggleBar());
+    this.skimBtn.title = "零全文翻译 30 秒速览分诊与 Zotero 标签";
+    this.captureBtn = this.button("框选提问", () =>
       this.regionCapture.toggle(),
     );
-    captureBtn.title = "框选 PDF 任意公式/图表并带图提问或插入笔记";
-    const symbolBtn = this.button("符号表", () =>
+    this.captureBtn.title = "框选 PDF 任意公式/图表并带图提问或插入笔记";
+    this.symbolBtn = this.button("符号表", () =>
       this.symbolGlossary.toggleDrawer(),
     );
-    symbolBtn.title = "查看当前论文数学符号定义速查表";
+    this.symbolBtn.title = "查看当前论文数学符号定义速查表";
+    this.chatBtn = this.button("问答", () => {
+      if (this.tab === "chat") this.togglePanel("read");
+      else void this.openChat();
+    });
+    this.noteBtn = this.button("笔记", () =>
+      this.togglePanel(this.tab === "note" ? "read" : "note"),
+    );
     this.queueHost = html(doc, "div", undefined, "rw-queue-host");
-    this.toolbarFeatureButtons.set("skimTriage", [skimBtn]);
-    this.toolbarFeatureButtons.set("regionCaptureAsk", [captureBtn]);
-    this.toolbarFeatureButtons.set("symbolGlossary", [symbolBtn]);
+    this.toolbarFeatureButtons.set("skimTriage", [this.skimBtn]);
+    this.toolbarFeatureButtons.set("regionCaptureAsk", [this.captureBtn]);
+    this.toolbarFeatureButtons.set("symbolGlossary", [this.symbolBtn]);
     this.toolbarFeatureButtons.set("readingQueue", [this.queueHost]);
 
     toolbar.append(
       translationMenu,
-      skimBtn,
-      captureBtn,
-      symbolBtn,
-      this.button("问答", () => {
-        if (this.tab === "chat") this.togglePanel("read");
-        else void this.openChat();
-      }),
-      this.button("笔记", () =>
-        this.togglePanel(this.tab === "note" ? "read" : "note"),
-      ),
+      this.skimBtn,
+      this.captureBtn,
+      this.symbolBtn,
+      this.chatBtn,
+      this.noteBtn,
       this.queueHost,
     );
     const more = this.menu("更多", [
@@ -441,6 +448,7 @@ export class ReadingWorkspace {
       },
       (title, work) => this.run(title, work),
     );
+    this.symbolGlossary.onDrawerChange = () => this.syncToolbarActiveStates();
     this.regionCapture = new RegionCaptureController({
       adapter: this.adapter,
       host: this.panel,
@@ -451,6 +459,7 @@ export class ReadingWorkspace {
       refreshNotesTab: () => {
         if (this.tab === "note") this.render();
       },
+      onStateChange: () => this.syncToolbarActiveStates(),
     });
     this.phrasebank = new PhrasebankDrawer(
       this.panel,
@@ -472,6 +481,7 @@ export class ReadingWorkspace {
       runTask: (title, work) => this.run(title, work),
       say: (m, err) => this.say(m, err),
     });
+    this.skimTriage.onOpenChange = () => this.syncToolbarActiveStates();
     this.articleView.onRefHover = (target, token) => {
       this.referencePreview.showForToken(target, token);
     };
@@ -1168,7 +1178,20 @@ export class ReadingWorkspace {
       this.say("版式译文 PDF 已保存到 Zotero。");
     });
   }
+  private syncToolbarActiveStates(): void {
+    const syncBtn = (btn: HTMLButtonElement | undefined, active: boolean) => {
+      if (!btn) return;
+      if (active) btn.dataset.active = "true";
+      else delete btn.dataset.active;
+    };
+    syncBtn(this.skimBtn, this.skimTriage.isOpen);
+    syncBtn(this.captureBtn, this.regionCapture.active);
+    syncBtn(this.symbolBtn, this.symbolGlossary.isDrawerOpen);
+    syncBtn(this.chatBtn, this.tab === "chat");
+    syncBtn(this.noteBtn, this.tab === "note");
+  }
   private render(): void {
+    this.syncToolbarActiveStates();
     this.panel.hidden = this.tab === "read";
     this.layout.setPanelVisible(!this.panel.hidden);
     this.content.hidden = this.tab === "chat";
@@ -2055,6 +2078,11 @@ export class ReadingWorkspace {
     this.regionCapture.dispose();
     this.phrasebank.dispose();
     this.skimTriage.dispose();
+    for (const el of Array.from(
+      this.panel.ownerDocument.querySelectorAll(".rw-quick-lookup-card"),
+    )) {
+      if (el) (el as Element).remove();
+    }
     const frame = this.frame;
     frame.classList.remove("rw-original-reader");
     delete this.shell.dataset.pdfFocus;

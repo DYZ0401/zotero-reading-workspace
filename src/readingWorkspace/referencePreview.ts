@@ -166,7 +166,9 @@ export class ReferencePreviewController {
   private doc?: ReadingDocument;
   private references: ParsedReference[] = [];
   private popover?: HTMLElement;
+  private popoverCleanups: Array<() => void> = [];
   private pinTray?: HTMLElement;
+  private dragCleanups: Array<() => void> = [];
   private pinned: PinnedReferenceCard[] = [];
   private hideTimer?: number;
   private disposed = false;
@@ -184,6 +186,7 @@ export class ReferencePreviewController {
 
   hidePopover(): void {
     this.clearHideTimer();
+    this.popoverCleanups.splice(0).forEach((fn) => fn());
     this.popover?.remove();
     this.popover = undefined;
   }
@@ -258,6 +261,14 @@ export class ReferencePreviewController {
     card.addEventListener("mouseleave", () => this.scheduleHide(220));
     const onAnchorLeave = () => this.scheduleHide(260);
     anchor.addEventListener("mouseleave", onAnchorLeave, { once: true });
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") this.hidePopover();
+    };
+    d.addEventListener("keydown", onEsc, true);
+    this.popoverCleanups.push(
+      () => anchor.removeEventListener("mouseleave", onAnchorLeave),
+      () => d.removeEventListener("keydown", onEsc, true),
+    );
 
     d.documentElement.append(card);
     const rect = anchor.getBoundingClientRect();
@@ -340,6 +351,7 @@ export class ReferencePreviewController {
 
   private renderPinTray(): void {
     if (!this.pinned.length) {
+      this.dragCleanups.splice(0).forEach((fn) => fn());
       this.pinTray?.remove();
       this.pinTray = undefined;
       return;
@@ -432,19 +444,26 @@ export class ReferencePreviewController {
       tray.style.top = `${origTop}px`;
       e.preventDefault();
     });
-    win.addEventListener("mousemove", (e) => {
+    const onMove = (e: MouseEvent) => {
       if (!dragging) return;
       tray.style.left = `${Math.max(8, Math.min(origLeft + (e.clientX - startX), win.innerWidth - 120))}px`;
       tray.style.top = `${Math.max(8, Math.min(origTop + (e.clientY - startY), win.innerHeight - 80))}px`;
-    });
-    win.addEventListener("mouseup", () => {
+    };
+    const onUp = () => {
       dragging = false;
-    });
+    };
+    win.addEventListener("mousemove", onMove);
+    win.addEventListener("mouseup", onUp);
+    this.dragCleanups.push(
+      () => win.removeEventListener("mousemove", onMove),
+      () => win.removeEventListener("mouseup", onUp),
+    );
   }
 
   dispose(): void {
     this.disposed = true;
     this.hidePopover();
+    this.dragCleanups.splice(0).forEach((fn) => fn());
     this.pinTray?.remove();
     this.pinTray = undefined;
     this.pinned = [];

@@ -88,6 +88,7 @@ export function filterPhrasebank(
 
 export class PhrasebankDrawer {
   private drawer?: HTMLElement;
+  private drawerEsc?: () => void;
   private entries: PhraseEntry[] = [];
   private category: PhraseCategory | "all" = "all";
   private query = "";
@@ -115,8 +116,20 @@ export class PhrasebankDrawer {
       drawer.setAttribute("aria-label", "学术句式库");
       d.documentElement.append(drawer);
       this.drawer = drawer;
+      const onEsc = (e: KeyboardEvent) => {
+        if (e.key === "Escape") this.close();
+      };
+      d.addEventListener("keydown", onEsc, true);
+      this.drawerEsc = () => d.removeEventListener("keydown", onEsc, true);
     }
     this.render();
+  }
+
+  close(): void {
+    this.drawerEsc?.();
+    this.drawerEsc = undefined;
+    this.drawer?.remove();
+    this.drawer = undefined;
   }
 
   async addQuick(
@@ -145,10 +158,8 @@ export class PhrasebankDrawer {
     head.append(html(d, "strong", `学术句式库 (${this.entries.length})`));
     const closeBtn = html(d, "button", "×");
     closeBtn.type = "button";
-    closeBtn.addEventListener("click", () => {
-      drawer.remove();
-      this.drawer = undefined;
-    });
+    closeBtn.title = "关闭 (Esc)";
+    closeBtn.addEventListener("click", () => this.close());
     head.append(closeBtn);
 
     const filterRow = html(d, "div", undefined, "rw-phrasebank-filters");
@@ -221,6 +232,7 @@ export class PhrasebankDrawer {
           insertBtn.addEventListener("click", () => {
             void this.insertIntoNote?.(item.text);
           });
+          actions.append(insertBtn);
         }
         const delBtn = html(d, "button", "删除");
         delBtn.type = "button";
@@ -241,7 +253,6 @@ export class PhrasebankDrawer {
 
   dispose(): void {
     this.disposed = true;
-    this.drawer?.remove();
-    this.drawer = undefined;
+    this.close();
   }
 }

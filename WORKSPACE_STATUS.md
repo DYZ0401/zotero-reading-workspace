@@ -1,3 +1,27 @@
+# UI 交互精修、译文一键取消标注与全量回归发布（3.9.23-reading.21）
+
+已完成 **3.9.23-reading.21** 交互优化、全量测试与 XPI 打包审计（`releases/zotero-reading-workspace-3.9.23-reading.21.xpi`，未未经确认覆写正式 `/home/dyz/Data/Zotero`）。
+
+## 本版改进
+
+- **译文侧单击管理 / 取消高亮与下划线**：[translationPane.ts](src/readingWorkspace/translationPane.ts) 新增 `openSavedAnnotationPopover`——在右侧译文单击任意已标注高亮/下划线的句子（无拖拽选区时），直接弹出标注管理浮条（色块swatch + 批注预览 + **查看原文** / **批注 / 编辑批注** / **取消标注**，`Esc` 关闭），并与 [USER_GUIDE.md](USER_GUIDE.md) 第 4.2 节同步更新说明；同时修复批注编辑弹窗 `Esc`/点击外部的事件清理。
+- **Gecko 选区捕获与浮层边界修复**：修复 `captureSelection()` 在窗口缩放或跨页滚动后 `window.getSelection().toString()` 瞬时为空的框架构建竞态，并为选区浮条与单击标注浮层补齐纵向视口上限钳位（避免小窗口下底部溢出）。
+- **工具栏激活态联动与各浮层交互精修**：
+  - [workspace.ts](src/readingWorkspace/workspace.ts) 与 [regionCapture.ts](src/readingWorkspace/regionCapture.ts)、[symbolGlossary.ts](src/readingWorkspace/symbolGlossary.ts)、[skimTriage.ts](src/readingWorkspace/skimTriage.ts) 统一同步顶栏按钮高亮态（`30秒速览`、`框选提问`、`符号表`、`问答`、`笔记` `data-active="true"`），并在工作区销毁时清理 `.rw-quick-lookup-card`。
+  - [regionCapture.ts](src/readingWorkspace/regionCapture.ts) 的「识别公式为 LaTeX」改走多模态 `askWithImage` 传入真实截图像素、补充 `Esc` 关闭与按钮防重入。
+  - [referencePreview.ts](src/readingWorkspace/referencePreview.ts) 修复拖拽画中画窗格时全局 `mousemove`/`mouseup` 监听清理与 `Esc` 关闭；[quickLookup.ts](src/readingWorkspace/quickLookup.ts) 补全 `Esc`/点击外部关闭；[phrasebank.ts](src/readingWorkspace/phrasebank.ts) 修复句式卡片缺少「插入当前笔记」按钮挂载及 `Esc` 关闭；[evidenceMatrix.ts](src/readingWorkspace/evidenceMatrix.ts) 新增 `+ 自定义列`。
+  - [workspace.css](src/readingWorkspace/workspace.css) 统一各弹窗/抽屉/浮条的主题色、按钮禁用态、输入框样式，限制 `.rw-skim-bar` 高度与 `.rw-queue-bar select` 省略宽度。
+- **向后兼容滚动锚点**：[translationPane.ts](src/readingWorkspace/translationPane.ts) 补回公共方法 `pageStops()` 委托 `scrollAnchors()`。
+
+## 验证结果
+
+- **静态检查与风格**：Prettier、ESLint、`npm run typecheck`、`npm run check:architecture`（0 违规，保留既有基线 38 项历史迁移记录与 9 条 type-only 警告）、`npm run check:cycles` 全通过。
+- **单元测试**：`npm run test:reading` 全部 9 个 `test-node/*.test.ts` 文件 124/124 通过（`annotationObserver` 9、`annotationProjection` 11、`documentQuality` 14、`featureFlags` 3、`linkedAnnotation` 18、`nativeInlineMath` 13、`nativeSelection` 12、`readingFeatures` 6、`readingWorkspace` 38，0 失败）；`python3 test-node/test_word_export.py` 7/7 通过。
+- **隔离 Zotero 10 全量原生回归**：`node scripts/reading-command.mjs native test-workflows/readingWorkspace.features.workflow.test.ts test-workflows/readingWorkspace.annotation.workflow.test.ts test-workflows/readingWorkspace.interaction.workflow.test.ts` 运行全部 4 个工作流文件（`readingWorkspace.annotation.workflow.test.ts` 17、`readingWorkspace.features.workflow.test.ts` 3、`readingWorkspace.interaction.workflow.test.ts` 16、`readingWorkspace.workflow.test.ts` 17），**53/53 通过（0 失败 0 跳过）**。
+- **打包产物**：`releases/zotero-reading-workspace-3.9.23-reading.21.xpi`（5,240,223 bytes，150 entries，SHA-256 `eae715ccbc80c62611c1f328b14d32935ab5f348b37d293cef432d024aa3940e`）。
+
+---
+
 # 符号渲染、队列入口、精读工作流与独立发布升级（3.9.23-reading.20）
 
 已完成 **3.9.23-reading.20** 构建、测试与 XPI 打包审计（`releases/zotero-reading-workspace-3.9.23-reading.20.xpi`，未未经确认覆写正式 `/home/dyz/Data/Zotero`）。

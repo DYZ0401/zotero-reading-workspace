@@ -17,7 +17,7 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
     const lines = [
       "Autonomous Robot Control Benchmark",
       "Abstract",
-      "We propose a novel torque controller where q denotes joint state and tau denotes torque.",
+      "We propose a novel torque controller where $q$ denotes joint state and $\\tau$ denotes torque.",
       "Fig. 1 shows our hardware testbed at https://github.com/example/robot-ctrl.",
       "References",
       "[1] A. Researcher, Quadruped Walking Control, ICRA, 2024.",
@@ -121,5 +121,120 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
     assert.include(workspace.panel.textContent, "论文与代码绑定");
     assert.include(workspace.panel.textContent, "跨论文对比矩阵");
     assert.include(workspace.panel.textContent, "参考文献列表");
+    clickMenuButton("笔记");
+    assert.equal(
+      [...workspace.shell.querySelectorAll("button")].find(
+        (b: any) => b.textContent === "笔记",
+      )?.dataset.active,
+      "true",
+    );
+    workspace.togglePanel("read");
+  });
+
+  it("supports toolbar active states, queue join, KaTeX symbols + Esc, and click-to-cancel highlights", async function () {
+    const doc = workspace.shell.ownerDocument;
+    const findBtn = (label: string) =>
+      [...workspace.shell.querySelectorAll("button")].find(
+        (b: any) => b.textContent === label,
+      );
+    const waitUntil = async (fn: () => boolean, label: string) => {
+      const deadline = Date.now() + 10000;
+      while (!fn() && Date.now() < deadline) await Zotero.Promise.delay(30);
+      assert.isTrue(fn(), label);
+    };
+
+    // 1. "+ 入队" button adds current paper into project queue
+    const joinBtn = workspace.shell.querySelector(".rw-queue-join");
+    if (joinBtn) {
+      joinBtn.click();
+      await waitUntil(
+        () => !workspace.shell.querySelector(".rw-queue-join"),
+        "+ 入队 button disappears after adding current paper",
+      );
+    }
+
+    // 2. "30秒速览" toggle & active state
+    const skimBtn = findBtn("30秒速览");
+    assert.isOk(skimBtn);
+    skimBtn.click();
+    assert.equal(skimBtn.dataset.active, "true");
+    assert.isOk(workspace.shell.querySelector(".rw-skim-bar"));
+    skimBtn.click();
+    assert.isUndefined(skimBtn.dataset.active);
+    assert.isNull(workspace.shell.querySelector(".rw-skim-bar"));
+
+    // 3. "符号表" opens KaTeX drawer and closes on Escape
+    const symbolBtn = findBtn("符号表");
+    assert.isOk(symbolBtn);
+    symbolBtn.click();
+    assert.equal(symbolBtn.dataset.active, "true");
+    const drawer = doc.querySelector(".rw-drawer");
+    assert.isOk(drawer, "symbol drawer should open");
+    assert.isAbove(
+      drawer.querySelectorAll(".rw-symbol-math").length,
+      0,
+      "expected KaTeX symbol nodes in drawer",
+    );
+    doc.dispatchEvent(
+      new (doc.defaultView || window).KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+      }),
+    );
+    assert.isNull(doc.querySelector(".rw-drawer"));
+    assert.isUndefined(symbolBtn.dataset.active);
+
+    // 4. Create highlight via translated selection API and cancel via direct click popover
+    const targetUnit = workspace.document.units.find(
+      (u: any) => u.translatable !== false && u.locations?.length > 0,
+    );
+    assert.isOk(targetUnit, "expected mapped unit for highlight test");
+    const quote = targetUnit.quote || "";
+    assert.isAbove(quote.length, 0);
+    await workspace.acceptArticleSelection(
+      [targetUnit.blockId],
+      quote,
+      "select",
+    );
+    await workspace.acceptArticleSelection(
+      [targetUnit.blockId],
+      quote,
+      "annotate:highlight:#ffd400",
+    );
+
+    await waitUntil(
+      () => pdf.getAnnotations().length > 0,
+      "expected Zotero PDF highlight annotation to be saved",
+    );
+    await waitUntil(
+      () =>
+        Boolean(
+          workspace.articleView.article
+            .querySelector(`[data-unit-id="${targetUnit.blockId}"]`)
+            ?.classList.contains("rw-saved-annotation"),
+        ),
+      "expected translated unit to show rw-saved-annotation class",
+    );
+
+    doc.getSelection()?.removeAllRanges();
+    const unitEl = workspace.articleView.article.querySelector(
+      `[data-unit-id="${targetUnit.blockId}"]`,
+    );
+    unitEl.click();
+
+    await waitUntil(
+      () => Boolean(doc.querySelector(".rw-annotation-click-menu")),
+      "clicking saved highlight should open rw-annotation-click-menu popover",
+    );
+    const removeBtn = [
+      ...doc.querySelectorAll(".rw-annotation-click-menu button"),
+    ].find((b: any) => b.textContent === "取消标注");
+    assert.isOk(removeBtn, "expected 取消标注 button in click menu");
+    removeBtn.click();
+
+    await waitUntil(
+      () => pdf.getAnnotations().length === 0,
+      "clicking 取消标注 should remove Zotero native annotation",
+    );
   });
 });

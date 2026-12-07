@@ -393,7 +393,12 @@ describe("workflow: real article selection and continuous scroll", function () {
       (b: any) => b.textContent === "仅译文",
     ) as any;
     save.click();
-    for (let i = 0; i < 100 && !workspace.note?.getNote().includes(text); i++)
+    for (
+      let i = 0;
+      i < 100 &&
+      (!workspace.note?.getNote().includes(text) || workspace.tab !== "note");
+      i++
+    )
       await Zotero.Promise.delay(50);
     assert.include(workspace.note.getNote(), text);
     assert.include(workspace.note.getNote(), "data-citation");
