@@ -1,4 +1,4 @@
-import { noteHtmlMatches } from "../utils/noteHtml";
+import { noteHtmlMatches, canonicalNoteHtml } from "../utils/noteHtml";
 import { createZoteroMetadataResolver } from "./zoteroMetadata/resolver";
 import type { ResolvedNoteMetadata } from "./zoteroMetadata/types";
 
@@ -117,7 +117,14 @@ export class NoteVerificationError extends Error {
 /** The parts of Zotero's `EditorInstance` that saving pending typing uses. */
 type OpenNoteEditor = {
   itemID?: number;
+  _initPromise?: Promise<unknown>;
+  __readingWorkspaceClosingHtml?: string;
   saveSync?: () => void;
+  _save?: (data: unknown) => Promise<void>;
+  applyIncrementalUpdate?: (
+    data: { html: string },
+    preserveSelection?: boolean,
+  ) => void;
   _iframeWindow?: {
     wrappedJSObject?: {
       /** With `true`, the editor's unsaved note, or null when it has none.
@@ -128,6 +135,17 @@ type OpenNoteEditor = {
 };
 
 const OPEN_EDITOR_SAVE_TIMEOUT_MS = 10000;
+
+/** Capture pending typing before the native element destroys its iframe. */
+export function prepareNoteEditorClose(editor?: OpenNoteEditor): void {
+  if (!editor) return;
+  try {
+    const pending = editor._iframeWindow?.wrappedJSObject?.getDataSync?.(true);
+    if (pending?.html) editor.__readingWorkspaceClosingHtml = pending.html;
+  } catch (error) {
+    if (!/dead object/i.test(String(error))) throw error;
+  }
+}
 
 function openNoteEditors(noteId?: number): OpenNoteEditor[] {
   const editors = (
@@ -171,7 +189,31 @@ async function waitForEditorSave(noteId: number, html: string): Promise<void> {
  */
 export async function saveOpenNoteEditors(noteId?: number): Promise<void> {
   for (const editor of openNoteEditors(noteId)) {
-    const pending = editor._iframeWindow?.wrappedJSObject?.getDataSync?.(true);
+    if (editor.__readingWorkspaceClosingHtml && editor.itemID) {
+      await waitForEditorSave(
+        editor.itemID,
+        editor.__readingWorkspaceClosingHtml,
+      );
+      continue;
+    }
+    let pending;
+    try {
+      if (editor._initPromise)
+        await Promise.race([
+          editor._initPromise,
+          Zotero.Promise.delay(OPEN_EDITOR_SAVE_TIMEOUT_MS).then(() => {
+            throw new Error(
+              "The note editor is still loading; no change was made. Try again.",
+            );
+          }),
+        ]);
+      pending = editor._iframeWindow?.wrappedJSObject?.getDataSync?.(true);
+    } catch (error) {
+      // Native editor unregistration awaits a DB transaction. A closed iframe
+      // can remain in that list briefly after its synchronous save has run.
+      if (/dead object/i.test(String(error))) continue;
+      throw error;
+    }
     if (!pending?.html || !editor.itemID || !editor.saveSync) continue;
     editor.saveSync();
     await waitForEditorSave(editor.itemID, pending.html);
@@ -252,6 +294,116 @@ export async function persistVerifiedNoteHtml(
   saveOptions: NotePersistenceSaveOptions = {},
 ): Promise<NativeNoteVerification> {
   return persistAndVerifyNoteHtml(note, html, saveOptions);
+}
+
+/** Update an open native editor first, so its queued saves cannot undo an append. */
+export async function persistEditorNoteHtml(
+  note: Zotero.Item,
+  baseline: string,
+  html: string,
+): Promise<NativeNoteVerification> {
+  // Native citation labels are a rendered cache: Zotero may localize "p. 1"
+  // to "page 1" and add link rel attributes. Their real metadata still counts.
+  const matchesEditor = (actual: string, expected: string) =>
+    canonicalNoteHtml(actual, {
+      registryWorksOnly: true,
+      nativeEditor: true,
+    }) ===
+    canonicalNoteHtml(expected, {
+      registryWorksOnly: true,
+      nativeEditor: true,
+    });
+  const editors = openNoteEditors(note.id).filter(
+    (value) =>
+      value.applyIncrementalUpdate && !value.__readingWorkspaceClosingHtml,
+  );
+  const editor = editors[0];
+  if (!editor) return persistVerifiedNoteHtml(note, html);
+  for (const value of editors) {
+    const pending = value._iframeWindow?.wrappedJSObject?.getDataSync?.(true);
+    if (pending?.html && !matchesEditor(pending.html, baseline))
+      throw new Error("笔记有新的个人编辑，请重新保存本条问答。");
+  }
+  const latest = await verifyNativeNoteHtml(note, baseline);
+  if (!matchesEditor(latest.html, baseline))
+    throw new Error("笔记已被其他窗口修改，请重新保存本条问答。");
+  for (const value of editors) {
+    const current =
+      value._iframeWindow?.wrappedJSObject?.getDataSync?.(false)?.html;
+    if (!current || !matchesEditor(current, baseline))
+      throw new Error("笔记有新的个人编辑或仍在加载，请稍后重新保存本条问答。");
+  }
+  const apply = () => {
+    for (const value of editors) value.applyIncrementalUpdate!({ html }, true);
+  };
+  apply();
+  const deadline = Date.now() + OPEN_EDITOR_SAVE_TIMEOUT_MS;
+  let current = "";
+  let staleSaves = 0;
+  while (Date.now() < deadline) {
+    const data = editor._iframeWindow?.wrappedJSObject?.getDataSync?.(false);
+    current = data?.html || "";
+    if (
+      matchesEditor(current, html) &&
+      editors.every((value) =>
+        matchesEditor(
+          value._iframeWindow?.wrappedJSObject?.getDataSync?.(false)?.html ||
+            "",
+          html,
+        ),
+      )
+    ) {
+      if (editor._save) await editor._save(JSON.parse(JSON.stringify(data)));
+      else {
+        editor.saveSync?.();
+        await waitForEditorSave(note.id, html);
+      }
+      const saved = await verifyNativeNoteHtml(note, current);
+      const verification = {
+        ...saved,
+        expectedHtml: html,
+        // Use the same semantic comparison both before and after persistence:
+        // a native citation-label refresh is not a failed evidence write.
+        matches: matchesEditor(saved.html, html),
+      };
+      if (
+        !verification.matches &&
+        staleSaves < 2 &&
+        matchesEditor(saved.html, baseline) &&
+        editors.every((value) =>
+          matchesEditor(
+            value._iframeWindow?.wrappedJSObject?.getDataSync?.(false)?.html ||
+              "",
+            html,
+          ),
+        )
+      ) {
+        // A previously queued save may land after the append. Retry only while
+        // every open editor still contains exactly the prepared content.
+        staleSaves++;
+        apply();
+        await Zotero.Promise.delay(20);
+        continue;
+      }
+      if (!verification.matches)
+        throw new NoteVerificationError(
+          verification,
+          "原生编辑器的保存结果与本次追加不一致。",
+        );
+      return verification;
+    }
+    await Zotero.Promise.delay(20);
+  }
+  throw new NoteVerificationError(
+    {
+      schemaVersion: 1,
+      noteId: note.id,
+      html: current,
+      expectedHtml: html,
+      matches: false,
+    },
+    "原生编辑器未能应用本次追加，请重新保存问答。",
+  );
 }
 
 function resolveCreatedNoteId(

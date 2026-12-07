@@ -10,6 +10,11 @@ import { initializeModelCapabilityRegistry } from "./modelCapabilities";
 import { registerPrefsScripts } from "./modules/preferenceScript";
 import { config, PREFERENCES_PANE_ID } from "./modules/contextPanel/constants";
 import {
+  registerReadingWorkspaceWindow,
+  disposeReadingWorkspace,
+  getReadingWorkspaceAPI,
+} from "./readingWorkspace";
+import {
   registerReaderContextPanel,
   unregisterReaderContextPanel,
   registerLLMStyles,
@@ -632,6 +637,7 @@ async function runStartupSequence(): Promise<void> {
   // After the windows: the standalone window mounts against a main window.
   reopenStandaloneAfterUpdate();
   addon.data.initialized = true;
+  addon.api.readingWorkspace = getReadingWorkspaceAPI();
 
   // Compiled out of normal builds. Only the explicit manual behavior runner
   // supplies this request; this is not part of startup or release validation.
@@ -655,6 +661,7 @@ async function onMainWindowLoad(win: _ZoteroTypes.MainWindow): Promise<void> {
 }
 
 function registerMainWindow(win: _ZoteroTypes.MainWindow): void {
+  registerReadingWorkspaceWindow(win);
   // insertFTLIfNeeded keeps an existing link, and after an in-place update
   // that link belongs to the previous version.
   removeMainWindowFtlLinks(win.document);
@@ -785,6 +792,7 @@ async function onShutdown(reason: PluginLifecycleReason = {}): Promise<void> {
 }
 
 async function shutdownPlugin(reason: PluginLifecycleReason): Promise<void> {
+  disposeReadingWorkspace();
   // An unfinished startup stops at its next check. A step stuck in a database
   // call may outlive teardown; the sequence then undoes what that step
   // registered (cleanUpStoppedStartup) and registers nothing more.

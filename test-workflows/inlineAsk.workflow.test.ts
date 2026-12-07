@@ -302,11 +302,7 @@ describe("workflow: Inline Ask in the reader", function () {
     assert.equal(opened.quoteLabel, "Ratzon et al., 2024:", message);
     assert.equal(opened.quoteText, SELECTED_TEXT, message);
     assert.equal(opened.modelLabel, MODEL, message);
-    assert.deepEqual(
-      opened.pillLabels,
-      ["Explain", "Define terms", "Translate"],
-      message,
-    );
+    assert.deepEqual(opened.pillLabels, ["解释", "术语释义", "翻译"], message);
     assert.equal(
       opened.hint,
       "Enter to send · Shift+Enter for a new line · Esc to close",
@@ -720,16 +716,14 @@ describe("workflow: Inline Ask in the reader", function () {
     });
     assert.isTrue(opened.mounted, JSON.stringify(opened));
     await api.sendReaderInlineAsk({ pillId: "explain" });
-    const stream = await provider.waitForStream(
-      "Explain this passage in plain language",
-    );
+    const stream = await provider.waitForStream("请结合论文上下文，用中文解释");
     stream.push("Plain explanation.");
     stream.finish();
     const card = await waitForCard(
       (state) => state.phase === "answered",
       "the quick prompt's answer completes",
     );
-    assert.deepEqual(card.questions, ["Explain"]);
+    assert.deepEqual(card.questions, ["解释"]);
     assert.equal(card.answers[0]?.text, "Plain explanation.");
 
     const closed = await api.endReaderInlineAsk({ via: "escape" });

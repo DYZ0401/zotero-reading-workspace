@@ -710,7 +710,11 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
           ? resolvedPromptText
           : rawSubmittedText || resolvedPromptText;
 
+      const paperTitle = !panel.isGlobalMode
+        ? String((item.parentItem || item).getField("title") || "").trim()
+        : "";
       const titleSeed =
+        paperTitle ||
         deps.normalizeConversationTitleSeed(rawSubmittedText) ||
         deps.normalizeConversationTitleSeed(resolvedPromptText);
       // [webchat] Webchat sessions are ephemeral and hidden from history;

@@ -142,3 +142,22 @@ pref("codexZoteroMcpBearerToken", "");
 // literature, write, agent, or "all". Kept narrow because a catalog is paid
 // for on every request.
 pref("mcpToolGroups", "core,literature");
+pref("readingWorkspace.agentSystem", "codex");
+pref("readingWorkspace.pdfPrintBrowserPath", "");
+pref("readingWorkspace.codeBindings", "{}");
+pref("readingWorkspace.feature.bilingualReading", true);
+pref("readingWorkspace.feature.originalLayoutPdf", true);
+pref("readingWorkspace.feature.linkedAnnotations", true);
+pref("readingWorkspace.feature.quickWordTranslate", true);
+pref("readingWorkspace.feature.hoverReferencePreview", true);
+pref("readingWorkspace.feature.symbolGlossary", true);
+pref("readingWorkspace.feature.regionCaptureAsk", true);
+pref("readingWorkspace.feature.skimTriage", true);
+pref("readingWorkspace.feature.evidenceMatrix", true);
+pref("readingWorkspace.feature.paperToCode", true);
+pref("readingWorkspace.feature.claimVerification", true);
+pref("readingWorkspace.feature.meetingOutline", true);
+pref("readingWorkspace.feature.phrasebank", true);
+pref("readingWorkspace.feature.readingQueue", true);
+pref("readingWorkspace.feature.autoRelationIndex", true);
+pref("readingWorkspace.feature.liveMarkdownMath", true);

@@ -30,6 +30,9 @@ class Addon {
   public hooks: typeof hooks;
   // APIs
   public api: {
+    readingWorkspace?: ReturnType<
+      typeof import("./readingWorkspace").getReadingWorkspaceAPI
+    >;
     agent?: ReturnType<typeof getAgentApi>;
     workflowTest?: WorkflowTestApi;
   };

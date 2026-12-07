@@ -142,6 +142,25 @@ declare namespace _ZoteroTypes {
       "lastSeenVersion": string;
       "codexZoteroMcpBearerToken": string;
       "mcpToolGroups": string;
+      "readingWorkspace.agentSystem": string;
+      "readingWorkspace.pdfPrintBrowserPath": string;
+      "readingWorkspace.codeBindings": string;
+      "readingWorkspace.feature.bilingualReading": boolean;
+      "readingWorkspace.feature.originalLayoutPdf": boolean;
+      "readingWorkspace.feature.linkedAnnotations": boolean;
+      "readingWorkspace.feature.quickWordTranslate": boolean;
+      "readingWorkspace.feature.hoverReferencePreview": boolean;
+      "readingWorkspace.feature.symbolGlossary": boolean;
+      "readingWorkspace.feature.regionCaptureAsk": boolean;
+      "readingWorkspace.feature.skimTriage": boolean;
+      "readingWorkspace.feature.evidenceMatrix": boolean;
+      "readingWorkspace.feature.paperToCode": boolean;
+      "readingWorkspace.feature.claimVerification": boolean;
+      "readingWorkspace.feature.meetingOutline": boolean;
+      "readingWorkspace.feature.phrasebank": boolean;
+      "readingWorkspace.feature.readingQueue": boolean;
+      "readingWorkspace.feature.autoRelationIndex": boolean;
+      "readingWorkspace.feature.liveMarkdownMath": boolean;
     };
   }
 }

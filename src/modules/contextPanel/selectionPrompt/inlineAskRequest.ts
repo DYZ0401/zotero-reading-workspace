@@ -24,7 +24,7 @@ import type { InlineAskTurnRunner } from "./inlineAskSession";
 export const INLINE_ASK_SYSTEM_MESSAGE = [
   "Inline Ask: the user selected a passage in a paper they are reading and asks a quick question about it.",
   "Answer briefly and directly about the selected passage; use the surrounding paper text only to explain it.",
-  "Reply in the language of the user's question.",
+  "默认使用简体中文回答，公式、符号和专业术语保留原样。用户明确要求其他语言时按其要求回答。",
   "Do not add citation markers, quote tokens, or source lists.",
 ].join(" ");
 

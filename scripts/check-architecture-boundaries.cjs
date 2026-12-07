@@ -68,6 +68,13 @@ const LAYERS = [
     name: "modules",
     roots: ["src/modules/"],
   },
+  {
+    tier: 5,
+    name: "reading-workspace",
+    // The workspace composes native Reader, chat and note-editor modules;
+    // lower layers must not depend on this application-level UI.
+    roots: ["src/readingWorkspace/"],
+  },
 ];
 
 /**

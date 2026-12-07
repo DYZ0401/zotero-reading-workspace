@@ -33,6 +33,19 @@ function normalizeTitle(
 ): string {
   const title = (summary.title || "").trim();
   if (title) return title;
+  if (summary.kind === "paper" && summary.paperItemID) {
+    try {
+      const paper =
+        typeof Zotero !== "undefined" && Zotero.Items.get(summary.paperItemID);
+      const paperTitle =
+        paper && paper.libraryID === summary.libraryID
+          ? String(paper.getField("title") || "").trim()
+          : "";
+      if (paperTitle) return paperTitle;
+    } catch {
+      /* Keep a usable draft label when the source item is unavailable. */
+    }
+  }
   const name = RUNTIME_CONVERSATION_SYSTEM_DESCRIPTORS[system].shortLabel;
   return summary.kind === "paper"
     ? `New ${name} paper chat`

@@ -1,0 +1,199 @@
+{
+  "schema": 1,
+  "name": "ResearchVault 表格精读",
+  "sections": [
+    "论文题目",
+    "作者与年份",
+    "期刊或会议",
+    "动态引文",
+    "摘要",
+    "研究问题",
+    "核心方法",
+    "实验与结论",
+    "发表价值",
+    "关键图或公式",
+    "个人记录"
+  ],
+  "section": "<ns0:sectPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:pgSz ns0:w=\"11906\" ns0:h=\"16838\" /><ns0:pgMar ns0:top=\"900\" ns0:right=\"1080\" ns0:bottom=\"850\" ns0:left=\"1080\" ns0:header=\"360\" ns0:footer=\"420\" ns0:gutter=\"0\" /><ns0:cols ns0:space=\"720\" ns0:num=\"1\" /><ns0:docGrid ns0:linePitch=\"360\" ns0:charSpace=\"0\" /></ns0:sectPr>",
+  "table": "<ns0:tblPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tblStyle ns0:val=\"11\" /><ns0:tblW ns0:w=\"9734\" ns0:type=\"dxa\" /><ns0:tblInd ns0:w=\"0\" ns0:type=\"dxa\" /><ns0:tblBorders><ns0:top ns0:val=\"single\" ns0:color=\"auto\" ns0:sz=\"4\" ns0:space=\"0\" /><ns0:left ns0:val=\"single\" ns0:color=\"auto\" ns0:sz=\"4\" ns0:space=\"0\" /><ns0:bottom ns0:val=\"single\" ns0:color=\"auto\" ns0:sz=\"4\" ns0:space=\"0\" /><ns0:right ns0:val=\"single\" ns0:color=\"auto\" ns0:sz=\"4\" ns0:space=\"0\" /><ns0:insideH ns0:val=\"single\" ns0:color=\"auto\" ns0:sz=\"4\" ns0:space=\"0\" /><ns0:insideV ns0:val=\"single\" ns0:color=\"auto\" ns0:sz=\"4\" ns0:space=\"0\" /></ns0:tblBorders><ns0:tblLayout ns0:type=\"autofit\" /><ns0:tblCellMar><ns0:top ns0:w=\"0\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"10\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"0\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"10\" ns0:type=\"dxa\" /></ns0:tblCellMar></ns0:tblPr>",
+  "grid": "<ns0:tblGrid xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:gridCol ns0:w=\"1821\" /><ns0:gridCol ns0:w=\"7913\" /></ns0:tblGrid>",
+  "rows": {
+    "论文题目": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"330\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:tcBorders><ns0:tl2br ns0:val=\"nil\" /></ns0:tcBorders><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"0\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "作者与年份": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"330\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"0\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "期刊或会议": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"330\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"0\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "动态引文": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"430\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"0\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "摘要": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "研究问题": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "核心方法": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "实验与结论": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "发表价值": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "关键图或公式": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"0\" ns0:type=\"auto\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    },
+    "个人记录": {
+      "row": "<ns0:trPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:cantSplit /><ns0:trHeight ns0:val=\"400\" ns0:hRule=\"atLeast\" /></ns0:trPr>",
+      "cells": [
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"1821\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:after=\"50\" ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /></ns0:rPr></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        },
+        {
+          "cell": "<ns0:tcPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:tcW ns0:w=\"7913\" ns0:type=\"dxa\" /><ns0:shd ns0:val=\"clear\" ns0:color=\"auto\" ns0:fill=\"FFFFFF\" /><ns0:tcMar><ns0:top ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"113\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"85\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"113\" ns0:type=\"dxa\" /></ns0:tcMar><ns0:vAlign ns0:val=\"center\" /></ns0:tcPr>",
+          "paragraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:ind ns0:left=\"0\" ns0:leftChars=\"0\" ns0:right=\"0\" ns0:rightChars=\"0\" ns0:firstLine=\"0\" ns0:firstLineChars=\"0\" /><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr><ns0:spacing ns0:before=\"0\" ns0:after=\"54\" ns0:line=\"260\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"left\" /></ns0:pPr>",
+          "run": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b ns0:val=\"0\" /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"21\" /><ns0:szCs ns0:val=\"21\" /></ns0:rPr>"
+        }
+      ]
+    }
+  },
+  "titleParagraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:pStyle ns0:val=\"10\" /><ns0:spacing ns0:after=\"110\" ns0:line=\"280\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"center\" /><ns0:rPr><ns0:rFonts ns0:hint=\"default\" ns0:eastAsia=\"微软雅黑\" /><ns0:lang ns0:val=\"en-US\" ns0:eastAsia=\"zh-CN\" /></ns0:rPr></ns0:pPr>",
+  "titleRun": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:hint=\"eastAsia\" /><ns0:lang ns0:val=\"en-US\" ns0:eastAsia=\"zh-CN\" /></ns0:rPr>",
+  "settings": [
+    "<ns0:compat xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:useFELayout /><ns0:compatSetting ns0:name=\"compatibilityMode\" ns0:uri=\"http://schemas.microsoft.com/office/word\" ns0:val=\"15\" /></ns0:compat>"
+  ],
+  "footerParagraph": "<ns0:pPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:spacing ns0:line=\"240\" ns0:lineRule=\"auto\" /><ns0:jc ns0:val=\"right\" /></ns0:pPr>",
+  "footerRun": "<ns0:rPr xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\"><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:color ns0:val=\"66737C\" /><ns0:sz ns0:val=\"17\" /><ns0:szCs ns0:val=\"17\" /></ns0:rPr>",
+  "styles": [
+    "<ns0:style xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" ns0:type=\"paragraph\" ns0:styleId=\"10\"><ns0:name ns0:val=\"Title\" /><ns0:qFormat /><ns0:uiPriority ns0:val=\"0\" /><ns0:pPr><ns0:spacing ns0:after=\"115\" ns0:line=\"480\" ns0:lineRule=\"auto\" /></ns0:pPr><ns0:rPr><ns0:rFonts ns0:ascii=\"Calibri\" ns0:hAnsi=\"Calibri\" ns0:eastAsia=\"微软雅黑\" ns0:cs=\"Calibri\" /><ns0:b /><ns0:bCs /><ns0:color ns0:val=\"000000\" /><ns0:sz ns0:val=\"40\" /><ns0:szCs ns0:val=\"40\" /></ns0:rPr></ns0:style>",
+    "<ns0:style xmlns:ns0=\"http://schemas.openxmlformats.org/wordprocessingml/2006/main\" ns0:type=\"table\" ns0:default=\"1\" ns0:styleId=\"11\"><ns0:name ns0:val=\"Normal Table\" /><ns0:semiHidden /><ns0:qFormat /><ns0:uiPriority ns0:val=\"0\" /><ns0:tblPr><ns0:tblCellMar><ns0:top ns0:w=\"0\" ns0:type=\"dxa\" /><ns0:left ns0:w=\"108\" ns0:type=\"dxa\" /><ns0:bottom ns0:w=\"0\" ns0:type=\"dxa\" /><ns0:right ns0:w=\"108\" ns0:type=\"dxa\" /></ns0:tblCellMar></ns0:tblPr></ns0:style>"
+  ],
+  "footerText": "文献记录  "
+}

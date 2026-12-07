@@ -1,0 +1,318 @@
+import {
+  chooseNoteDestination,
+  noteDestinationScope,
+  noteDestinationTitle,
+  setDefaultNoteDestination,
+  validNoteDestination,
+} from "../services/notes/noteDestination";
+import { html, menuDetails } from "./dom";
+import { exportMarkdown, exportWord } from "./exporting";
+import { isFeatureEnabled } from "./featureFlags";
+import { setNativeNoteMode } from "./noteMarkdown";
+import {
+  createWorkspaceNote,
+  nativeNoteEditor,
+  openNote,
+  renameWorkspaceNote,
+  toggleMarkdown,
+} from "./notes";
+import { saveProjects } from "./store";
+import type { PaperRef, ProjectState } from "./types";
+
+export interface NotesViewContext {
+  doc: Document;
+  panel: HTMLElement;
+  content: HTMLElement;
+  footer: HTMLElement;
+  attachment: Zotero.Item;
+  paper?: PaperRef;
+  note?: Zotero.Item;
+  project?: ProjectState;
+  projects: ProjectState[];
+  latestAnswer?: { text: string; question: string; runId?: string };
+  closed: () => boolean;
+  say: (message: string, error?: boolean) => void;
+  error: (err: unknown) => void;
+  button: (
+    label: string,
+    onClick: () => void | Promise<void>,
+  ) => HTMLButtonElement;
+  run: (
+    title: string,
+    work: (signal: AbortSignal) => Promise<void>,
+  ) => Promise<void>;
+  setNote: (note: Zotero.Item | undefined) => void;
+  remember: () => Promise<void>;
+  render: () => void;
+  generateDraft: () => Promise<void>;
+  saveLatestAnswer: () => Promise<void>;
+  verifyClaimInNote?: (note: Zotero.Item, editor: HTMLElement) => Promise<void>;
+  generateMeetingOutline?: (note?: Zotero.Item) => Promise<void>;
+  openPhrasebankDrawer?: (note?: Zotero.Item, editor?: HTMLElement) => void;
+}
+
+export function renderNotesView(ctx: NotesViewContext): void {
+  const { doc, content, footer, attachment } = ctx;
+  const root = html(doc, "div", undefined, "rw-note");
+  const tools = html(doc, "div", undefined, "rw-note-toolbar");
+  const select = html(doc, "select");
+  select.setAttribute("aria-label", "当前研究笔记");
+  const placeholder = html(doc, "option", "选择原生笔记");
+  placeholder.value = "";
+  select.append(placeholder);
+
+  const parent = attachment.parentItem || attachment;
+  const notes = parent.isRegularItem()
+    ? parent
+        .getNotes()
+        .map((id) => Zotero.Items.get(id))
+        .filter((n) => n?.isNote() && !n.deleted)
+    : [];
+  if (ctx.note && !notes.some((n) => n.id === ctx.note!.id)) {
+    notes.push(ctx.note);
+  }
+  for (const note of notes) {
+    const option = html(
+      doc,
+      "option",
+      String(
+        note.getField("title") ||
+          note
+            .getNote()
+            .replace(/<[^>]*>/g, "")
+            .slice(0, 60),
+      ),
+    );
+    option.value = note.key;
+    select.append(option);
+  }
+  select.value = ctx.note?.key || "";
+  select.addEventListener("change", () => {
+    const note = Zotero.Items.getByLibraryAndKey(
+      attachment.libraryID,
+      select.value,
+    );
+    if (validNoteDestination(note, noteDestinationScope(attachment))) {
+      ctx.setNote(note);
+      void ctx.remember();
+      ctx.render();
+    }
+  });
+
+  tools.append(
+    select,
+    menuDetails(
+      doc,
+      "新建",
+      [
+        [
+          "精读笔记",
+          async () => {
+            ctx.setNote(await createWorkspaceNote(attachment));
+            await ctx.remember();
+            ctx.render();
+          },
+        ],
+        [
+          "专题笔记",
+          async () => {
+            const note = await createWorkspaceNote(
+              attachment,
+              ctx.project?.title || "研究专题",
+            );
+            ctx.setNote(note);
+            if (ctx.project && ctx.paper) {
+              ctx.project.noteKey = note.key;
+              await saveProjects(ctx.paper.libraryURI, ctx.projects);
+            }
+            await ctx.remember();
+            ctx.render();
+          },
+        ],
+      ],
+      ctx.button,
+    ),
+  );
+  root.append(tools);
+
+  let editorEl: HTMLElement | undefined;
+  if (ctx.note) {
+    const activeNote = ctx.note;
+    const name = html(doc, "input");
+    name.value = String(activeNote.getField("title"));
+    name.setAttribute("aria-label", "笔记名");
+    const naming = html(doc, "div", undefined, "rw-note-naming");
+    name.readOnly = true;
+    name.title = "点击修改笔记名称";
+    name.addEventListener("click", () => {
+      name.readOnly = false;
+      name.select();
+    });
+    const saveName = async () => {
+      if (name.readOnly) return;
+      name.readOnly = true;
+      try {
+        await renameWorkspaceNote(activeNote, name.value);
+        ctx.say("名称已保存");
+      } catch (e) {
+        name.value = String(activeNote.getField("title"));
+        ctx.error(e);
+      }
+    };
+    name.addEventListener("blur", () => void saveName());
+    name.addEventListener("keydown", (event) => {
+      if (event.key === "Enter" && !event.isComposing) {
+        name.blur();
+        event.preventDefault();
+      }
+    });
+    naming.append(name);
+    root.append(naming);
+
+    const layout = html(doc, "select");
+    layout.setAttribute("aria-label", "Word 排版");
+    for (const [value, label] of [
+      ["reading-table", "表格精读排版"],
+      ["free", "自由文档排版"],
+    ]) {
+      const option = html(doc, "option", label);
+      option.value = value;
+      layout.append(option);
+    }
+    layout.value = activeNote.parentID ? "reading-table" : "free";
+    const editor = nativeNoteEditor(doc, activeNote);
+    editorEl = editor;
+
+    const exportMenu = menuDetails(
+      doc,
+      "导出",
+      [
+        [
+          "Word 并归档",
+          () =>
+            ctx.run("正在导出 Word…", async () => {
+              await exportWord(
+                activeNote,
+                attachment,
+                layout.value === "free" ? "free" : "reading-table",
+              );
+              ctx.say("Word 已保存到 Zotero");
+            }),
+        ],
+        [
+          "Markdown",
+          () =>
+            ctx.run("正在导出 Markdown…", async () => {
+              Zotero.File.reveal(await exportMarkdown(activeNote));
+              ctx.say("Markdown 已导出");
+            }),
+        ],
+      ],
+      ctx.button,
+    );
+    exportMenu.querySelector(".rw-menu-items")!.append(layout);
+
+    tools.append(
+      ctx.button("生成精读草稿", () => ctx.generateDraft()),
+      exportMenu,
+      menuDetails(
+        doc,
+        "更多",
+        [
+          [
+            "设为本篇默认笔记",
+            () => {
+              setDefaultNoteDestination(
+                noteDestinationScope(attachment),
+                activeNote,
+              );
+              ctx.say(`默认笔记已设为「${noteDestinationTitle(activeNote)}」`);
+            },
+          ],
+          [
+            "选择其他笔记",
+            async () => {
+              const choice = await chooseNoteDestination({
+                scope: noteDestinationScope(attachment),
+                owner: doc,
+                preferred: activeNote,
+                forceChoose: true,
+                allowCreate: false,
+                anchor: ctx.panel,
+              });
+              if (!choice?.note || ctx.closed()) return;
+              ctx.setNote(choice.note);
+              if (choice.remember) {
+                setDefaultNoteDestination(
+                  noteDestinationScope(attachment),
+                  choice.note,
+                );
+              }
+              await ctx.remember();
+              ctx.render();
+            },
+          ],
+          ["编辑源码", () => toggleMarkdown(activeNote, editor)],
+          ["切回正文", () => setNativeNoteMode(editor, false)],
+          ["独立笔记窗口", () => openNote(activeNote)],
+        ],
+        ctx.button,
+      ),
+    );
+    editor.classList.add("rw-note-editor");
+    root.append(editor);
+  } else {
+    root.append(
+      html(
+        doc,
+        "p",
+        "选择已有笔记，或创建精读、专题笔记。正文会随 Zotero 同步。",
+        "rw-empty",
+      ),
+    );
+  }
+
+  // Writing & Verification Accelerators Bar (gated by feature flags)
+  const researchBar = html(doc, "div", undefined, "rw-note-research-bar");
+  let hasExtraActions = false;
+  if (
+    ctx.note &&
+    editorEl &&
+    isFeatureEnabled("claimVerification") &&
+    ctx.verifyClaimInNote
+  ) {
+    hasExtraActions = true;
+    researchBar.append(
+      ctx.button("核验论断证据", () =>
+        ctx.verifyClaimInNote!(ctx.note!, editorEl!),
+      ),
+    );
+  }
+  if (isFeatureEnabled("meetingOutline") && ctx.generateMeetingOutline) {
+    hasExtraActions = true;
+    researchBar.append(
+      ctx.button("生成组会提纲", () => ctx.generateMeetingOutline!(ctx.note)),
+    );
+  }
+  if (isFeatureEnabled("phrasebank") && ctx.openPhrasebankDrawer) {
+    hasExtraActions = true;
+    researchBar.append(
+      ctx.button("学术句式库", () =>
+        ctx.openPhrasebankDrawer!(ctx.note, editorEl),
+      ),
+    );
+  }
+  if (hasExtraActions) {
+    root.append(researchBar);
+  }
+
+  if (ctx.latestAnswer) {
+    footer.append(
+      ctx.button("保存刚才的问答", async () => {
+        await ctx.saveLatestAnswer();
+        ctx.render();
+      }),
+    );
+  }
+  content.append(root);
+}

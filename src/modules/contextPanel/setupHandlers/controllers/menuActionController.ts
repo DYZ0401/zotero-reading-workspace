@@ -8,6 +8,7 @@ import {
 import {
   buildChatHistoryNotePayload,
   createAssistantResponseNote,
+  appendAssistantResponseToNote,
   createNoteFromChatHistory,
   createStandaloneNoteFromChatHistory,
   expandMessagesAnswerFigures,
@@ -26,6 +27,12 @@ import {
 } from "../../state";
 import { openStandaloneResponseDocument } from "../../standaloneResponseDocumentWindow";
 import { positiveIntOrZero } from "../../../../core/values";
+import {
+  chooseNoteDestination,
+  noteDestinationScope,
+  noteDestinationTitle,
+  setDefaultNoteDestination,
+} from "../../../../services/notes/noteDestination";
 
 export type ResponseMenuTarget = ResponseActionTarget | null;
 
@@ -285,15 +292,44 @@ async function saveResponseTargetAsNoteOnce(
   }
   try {
     const figureRender = buildNoteFigureRenderOptions(deps);
-    if (
+    const global =
       deps.isGlobalMode() ||
       isGlobalPortalItem(targetItem) ||
-      isAnyRuntimeGlobalPortalItem(targetItem)
-    ) {
-      const libraryID =
-        Number.isFinite(targetItem.libraryID) && targetItem.libraryID > 0
-          ? Math.floor(targetItem.libraryID)
-          : deps.getCurrentLibraryID();
+      isAnyRuntimeGlobalPortalItem(targetItem);
+    const libraryID =
+      Number.isFinite(targetItem.libraryID) && targetItem.libraryID > 0
+        ? Math.floor(targetItem.libraryID)
+        : deps.getCurrentLibraryID();
+    const scope = global ? { libraryID } : noteDestinationScope(targetItem);
+    const choice = await chooseNoteDestination({
+      scope,
+      owner: deps.body.ownerDocument!,
+      anchor: deps.body,
+    });
+    if (!choice) {
+      setStatusMessage("已取消保存", "ready");
+      return;
+    }
+    if (choice.note) {
+      const result = await appendAssistantResponseToNote({
+        note: choice.note,
+        contentText,
+        queryText,
+        modelName,
+        paperContexts,
+        quoteCitations,
+        generatedImages,
+        figureRender,
+        answerFigures,
+      });
+      if (choice.remember) setDefaultNoteDestination(scope, choice.note);
+      setStatusMessage(
+        `已添加到「${noteDestinationTitle(choice.note)}」${result.warnings?.length ? "，部分图片需检查" : ""}`,
+        result.warnings?.length ? "warning" : "ready",
+      );
+      return;
+    }
+    if (global) {
       const result = await createAssistantResponseNote({
         destination: { kind: "standalone", libraryID },
         contentText,
@@ -305,12 +341,10 @@ async function saveResponseTargetAsNoteOnce(
         figureRender,
         answerFigures,
       });
+      const note = result.noteId && Zotero.Items.get(result.noteId);
+      if (choice.remember && note) setDefaultNoteDestination(scope, note);
       setStatusMessage(
-        t(
-          result.warnings?.length
-            ? "Created a new note with warnings"
-            : "Created a new note",
-        ),
+        `已新建${note ? `「${noteDestinationTitle(note)}」` : "笔记"}并保存${result.warnings?.length ? "，部分内容需检查" : ""}`,
         result.warnings?.length ? "warning" : "ready",
       );
       return;
@@ -326,17 +360,15 @@ async function saveResponseTargetAsNoteOnce(
       figureRender,
       answerFigures,
     });
+    const note = result.noteId && Zotero.Items.get(result.noteId);
+    if (choice.remember && note) setDefaultNoteDestination(scope, note);
     setStatusMessage(
-      t(
-        result.warnings?.length
-          ? "Created a new note with warnings"
-          : "Created a new note",
-      ),
+      `已新建${note ? `「${noteDestinationTitle(note)}」` : "笔记"}并保存${result.warnings?.length ? "，部分内容需检查" : ""}`,
       result.warnings?.length ? "warning" : "ready",
     );
   } catch (err) {
     deps.logError("Create note failed:", err);
-    setStatusMessage(t("Failed to create note"), "error");
+    setStatusMessage("未能保存到笔记，请检查目标后重试", "error");
   }
 }
 

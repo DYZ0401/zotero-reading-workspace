@@ -494,7 +494,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     {
       id: "llm-response-menu-note",
       type: "button",
-      textContent: t("Save as note"),
+      textContent: "添加到笔记",
     },
   );
   const responseMenuDeleteBtn = createElement(

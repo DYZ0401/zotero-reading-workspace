@@ -1,0 +1,16 @@
+{
+  "pandoc": {
+    "repository": "jgm/pandoc",
+    "tag": "3.14",
+    "asset": "pandoc-3.14-linux-amd64.tar.gz",
+    "sha256": "c5f4720cdefb3f7bdc5d07202ef579feef0d1370773c873804dd8fdaa8c4f1b8",
+    "url": "https://github.com/jgm/pandoc/releases/download/3.14/pandoc-3.14-linux-amd64.tar.gz"
+  },
+  "betterNotes": {
+    "repository": "windingwind/zotero-better-notes",
+    "tag": "v3.3.5",
+    "asset": "better-notes-for-zotero.xpi",
+    "sha256": "7dbe38c994608c5864ac76a33c500315db3361904b9f6f92bd5f78565c32c390",
+    "url": "https://github.com/windingwind/zotero-better-notes/releases/download/v3.3.5/better-notes-for-zotero.xpi"
+  }
+}

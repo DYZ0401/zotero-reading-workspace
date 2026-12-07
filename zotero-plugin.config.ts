@@ -1,5 +1,5 @@
 import { readFileSync } from "node:fs";
-import { cp } from "node:fs/promises";
+import { cp, mkdir } from "node:fs/promises";
 import { join } from "node:path";
 import { defineConfig } from "zotero-plugin-scaffold";
 import pkg from "./package.json";
@@ -36,9 +36,10 @@ export default defineConfig({
   name: pkg.config.addonName,
   id: pkg.config.addonID,
   namespace: pkg.config.addonRef,
-  updateURL: `https://github.com/{{owner}}/{{repo}}/releases/download/release/${
-    pkg.version.includes("-") ? "update-beta.json" : "update.json"
-  }`,
+  server: { startArgs: ["--no-remote"] },
+  // A private build is installed from its XPI, never from the upstream channel.
+  // Gecko rejects file:// update URLs as insecure and disables the entire add-on.
+  updateURL: "https://localhost/reading-workspace/updates.json",
   xpiDownloadLink:
     "https://github.com/{{owner}}/{{repo}}/releases/download/v{{version}}/{{xpiName}}.xpi",
 
@@ -53,7 +54,7 @@ export default defineConfig({
         await writeClaudeBridgeNotices();
       },
     },
-    assets: ["addon/**/*.*"],
+    assets: ["addon/**/*.*", "!addon/**/__pycache__/**", "!addon/**/*.pyc"],
     define: {
       ...pkg.config,
       author: pkg.author,
@@ -79,7 +80,7 @@ export default defineConfig({
         },
         bundle: true,
         target: "firefox115",
-        loader: { ".md": "text" },
+        loader: { ".md": "text", ".css": "text" },
         outfile: `.scaffold/build/addon/content/scripts/${pkg.config.addonRef}.js`,
       },
       {
@@ -114,8 +115,42 @@ export default defineConfig({
   },
 
   test: {
+    headless: false,
     // Tests must never probe or announce the user's own old bridge on port 19787.
     prefs: {
+      ...(process.env.READING_WORKSPACE_AGENT_PROJECT_ROOT
+        ? {
+            "extensions.zotero.llmforzotero.readingWorkspace.agentProjectRoot":
+              process.env.READING_WORKSPACE_AGENT_PROJECT_ROOT,
+          }
+        : {}),
+      ...(process.env.READING_WORKSPACE_SKILLS_ROOT
+        ? {
+            "extensions.zotero.llmforzotero.readingWorkspace.skillsRoot":
+              process.env.READING_WORKSPACE_SKILLS_ROOT,
+          }
+        : {}),
+      ...(process.env.READING_WORKSPACE_REFERENCE_DOCX
+        ? {
+            "extensions.zotero.llmforzotero.readingWorkspace.wordTemplatePath":
+              process.env.READING_WORKSPACE_REFERENCE_DOCX,
+          }
+        : {}),
+      ...(process.env.READING_WORKSPACE_CODEX_LIVE === "1"
+        ? {
+            "extensions.zotero.llmforzotero.readingWorkspace.liveCodexTest": true,
+            "extensions.zotero.llmforzotero.codexAppServerPath":
+              "/usr/lib/chatgpt/resources/codex",
+            "extensions.zotero.llmforzotero.codexAppServerReasoning": "low",
+            "extensions.zotero.llmforzotero.lastUsedRuntimeMode": "chat",
+          }
+        : {}),
+      ...(process.env.READING_WORKSPACE_PANDOC_PATH
+        ? {
+            "extensions.zotero.llmforzotero.readingWorkspace.pandocPath":
+              process.env.READING_WORKSPACE_PANDOC_PATH,
+          }
+        : {}),
       "extensions.zotero.llmforzotero.claudeCodeLegacyDaemonCheck": false,
       "extensions.zotero.llmforzotero.claudeCodeLegacyDaemonNoticeShown": true,
       // The scaffold gives every test Zotero the same HTTP port (23124), so
@@ -159,6 +194,21 @@ export default defineConfig({
       : {}),
     hooks: {
       "test:init": async () => {
+        if (process.env.READING_WORKSPACE_CSL_STYLE_PATH) {
+          await mkdir(".scaffold/test/data/styles", { recursive: true });
+          await cp(
+            process.env.READING_WORKSPACE_CSL_STYLE_PATH,
+            ".scaffold/test/data/styles/ieee.csl",
+          );
+        }
+        const betterNotes = process.env.READING_WORKSPACE_BETTER_NOTES_XPI;
+        if (betterNotes) {
+          await mkdir(".scaffold/test/profile/extensions", { recursive: true });
+          await cp(
+            betterNotes,
+            ".scaffold/test/profile/extensions/Knowledge4Zotero@windingwind.com.xpi",
+          );
+        }
         if (process.env.LLM_FOR_ZOTERO_MINERU_RESTART_PHASE === "resume") {
           await cp(
             ".scaffold/mineru-restart/data-snapshot",

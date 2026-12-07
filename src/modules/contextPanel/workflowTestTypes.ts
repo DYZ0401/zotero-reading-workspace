@@ -2887,6 +2887,11 @@ export type WorkflowTestApi = {
     /** HTML of the child note that "Save as note" created, read from Zotero. */
     noteHtml: string;
   }>;
+  exerciseResponseNoteDestination: (input: {
+    itemId: number;
+    text: string;
+    question: string;
+  }) => Promise<string[]>;
   exerciseAssistantSelectionPromptDismissal: (input: {
     panelId: string;
     assistantText: string;

@@ -78,6 +78,7 @@ import {
 } from "../utils/providerCardModelSection";
 import { describeProviderRow } from "./preferences/providerCards/providerRowHeader";
 import { registerUsagePreferencePanel } from "./preferences/usagePanel";
+import { registerReadingWorkspacePreferencePanel } from "./preferences/readingWorkspacePanel";
 import { createDeferredNotifier } from "./preferences/deferredNotifier";
 import {
   getModelCapabilities,
@@ -6457,5 +6458,10 @@ export async function registerPrefsScripts(_window: Window | undefined | null) {
   // ── Memory card (Customization tab) ─────────────────────────────
   if (_window) {
     registerMemoryPreferencePanel(_window);
+  }
+
+  // ── Reading Workspace tab ───────────────────────────────────────
+  if (_window) {
+    registerReadingWorkspacePreferencePanel(_window);
   }
 }

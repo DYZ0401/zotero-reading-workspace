@@ -70,6 +70,7 @@ import {
 import {
   createFinalizedZoteroNote,
   persistVerifiedNoteHtml,
+  persistEditorNoteHtml,
   readNativeNoteHtml,
   type CreatedZoteroNoteReceipt,
   type NotePersistenceSaveOptions,
@@ -80,6 +81,12 @@ import {
   renderRawNoteHtml,
 } from "../../services/notes/noteRendering";
 import { resolveParentItemForNoteTarget } from "../../services/notes/noteTarget";
+import {
+  mergeNoteCitationItems,
+  type NoteCitationItem,
+} from "../../utils/noteCitations";
+import { expandNewCitationTokens } from "../../services/notes/noteCitations";
+import { noteReadyAnswer } from "../../services/notes/answerCitations";
 
 async function renderRawNoteHtmlForSave(
   contentText: string,
@@ -458,6 +465,7 @@ function wrapAssistantNoteHtml(
   questionMarkdown?: string,
   headingLevel: 1 | 2 = 1,
   expandedQuestion = "",
+  nativeBlocksOnly = false,
 ): string {
   const { titleHtml, isWholeQuestion: titleHoldsQuestion } =
     buildNoteQuestionTitle(questionMarkdown);
@@ -471,17 +479,21 @@ function wrapAssistantNoteHtml(
   // then the provenance lines. Without a question, the response leads and a
   // "User query:" block follows the provenance lines.
   const provenance = `<p><strong>Model response:</strong> ${escapeNoteHtml(source)}</p><p><strong>${escapeNoteHtml(timestamp)}</strong></p>`;
+  // ProseMirror drops presentation-only divs. An append must prepare the
+  // native block structure up front, so its verification is not a false edit conflict.
+  const body = (value: string) =>
+    nativeBlocksOnly ? value : `<div>${value}</div>`;
   if (titleHtml) {
     const quote =
       !isWholeQuestion && queryHtml
         ? `<blockquote>${queryHtml}</blockquote>`
         : "";
-    return `<h${headingLevel}>${titleHtml}</h${headingLevel}>${quote}<div>${responseHtml}</div>${provenance}${NOTE_FOOTER_HTML}`;
+    return `<h${headingLevel}>${titleHtml}</h${headingLevel}>${quote}${body(responseHtml)}${provenance}${NOTE_FOOTER_HTML}`;
   }
   const queryBlock = queryHtml
-    ? `<p><strong>User query:</strong></p><div>${queryHtml}</div>`
+    ? `<p><strong>User query:</strong></p>${body(queryHtml)}`
     : "";
-  return `<div>${responseHtml}</div>${provenance}${queryBlock}${NOTE_FOOTER_HTML}`;
+  return `${body(responseHtml)}${provenance}${queryBlock}${NOTE_FOOTER_HTML}`;
 }
 
 export const NOTE_INCLUDE_USER_PROMPT_PREF = "noteIncludeUserPrompt";
@@ -566,6 +578,7 @@ async function buildAssistantNoteHtmlForSave(
     figureCropPaths?: ReadonlySet<string>;
     timestamp?: string;
     headingLevel?: 1 | 2;
+    nativeBlocksOnly?: boolean;
   } = {},
 ): Promise<string> {
   const savedQueryText = includeUserPromptInSavedNotes() ? queryText : "";
@@ -613,6 +626,7 @@ async function buildAssistantNoteHtmlForSave(
     sanitizeText(savedQueryText || "").trim(),
     options.headingLevel,
     query,
+    options.nativeBlocksOnly,
   );
 }
 
@@ -1397,6 +1411,96 @@ export async function createAssistantResponseNote(params: {
     ...(persisted.createdNoteReceipt
       ? { createdNoteReceipt: persisted.createdNoteReceipt }
       : {}),
+  };
+}
+
+/** Append a saved response to a user-selected native note, keeping its latest edits. */
+export async function appendAssistantResponseToNote(
+  params: Omit<
+    Parameters<typeof createAssistantResponseNote>[0],
+    "destination"
+  > & { note: Zotero.Item },
+): Promise<{ status: "appended"; noteId: number; warnings?: string[] }> {
+  const note = params.note;
+  if (
+    !note.isNote() ||
+    note.deleted ||
+    (Zotero.Libraries.get(note.libraryID) as any)?.editable === false
+  )
+    throw new Error("目标笔记不可编辑，请重新选择。");
+  const warnings: string[] = [];
+  const generatedImages = normalizeEmbeddableGeneratedImages(
+    params.generatedImages,
+  );
+  const generatedImagesHtml = generatedImages.length
+    ? await buildGeneratedImagesHtmlForNote(generatedImages, note.id)
+    : "";
+  const embeddedCount =
+    generatedImagesHtml.match(/data-attachment-key=/g)?.length || 0;
+  if (embeddedCount < generatedImages.length)
+    warnings.push("部分图片未能加入笔记");
+  const content = expandAnswerFigureTokens(
+    params.contentText,
+    params.answerFigures || new Map(),
+  );
+  const figureCropPaths = answerFigureCropPaths(params.answerFigures);
+  const grounded = noteReadyAnswer(
+    content,
+    params.quoteCitations,
+    note.libraryID,
+  );
+  const expanded = expandNewCitationTokens(grounded, (ref) => {
+    const item = /^\d+$/.test(ref)
+      ? Zotero.Items.get(Number(ref))
+      : Zotero.Items.getByLibraryAndKey(note.libraryID, ref);
+    return item && item.libraryID === note.libraryID ? item : null;
+  });
+  let fragment = await buildAssistantNoteHtmlForSave(
+    expanded.text,
+    params.modelName,
+    params.paperContexts,
+    params.quoteCitations,
+    generatedImagesHtml,
+    params.queryText,
+    {
+      noteId: note.id,
+      headingLevel: 2,
+      nativeBlocksOnly: true,
+      figureRender: params.figureRender,
+      figureCropPaths,
+    },
+  );
+  for (const [id, embed] of expanded.registry)
+    fragment = fragment.replaceAll(`{{citation:${id}}}`, embed.html);
+  const missingFigures = countUnembeddedFigureCrops(fragment, figureCropPaths);
+  if (missingFigures) warnings.push(`${missingFigures} 张原图未能加入笔记`);
+  const parsed = new (
+    Zotero.getMainWindow() as any
+  ).DOMParser().parseFromString(fragment, "text/html") as Document;
+  const citations: NoteCitationItem[] = [...expanded.citationItems];
+  for (const node of Array.from(
+    parsed.querySelectorAll("[data-citation-items]"),
+  ) as Element[]) {
+    const values = JSON.parse(
+      decodeURIComponent(node.getAttribute("data-citation-items") || "[]"),
+    );
+    if (Array.isArray(values)) citations.push(...values);
+  }
+  const before = await readNativeNoteHtml(note);
+  if (
+    note.deleted ||
+    (Zotero.Libraries.get(note.libraryID) as any)?.editable === false
+  )
+    throw new Error("目标笔记已不可编辑，未创建替代笔记，请重新选择。");
+  await persistEditorNoteHtml(
+    note,
+    before,
+    mergeNoteCitationItems(appendNoteHtml(before, fragment), citations),
+  );
+  return {
+    status: "appended",
+    noteId: note.id,
+    warnings: warnings.length ? warnings : undefined,
   };
 }
 

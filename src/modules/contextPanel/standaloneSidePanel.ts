@@ -2208,7 +2208,7 @@ export function createStandaloneSidePanel(
       );
     if (!reader && canSaveItemAsNote(kind) && request.saveAsNote) {
       const save = request.saveAsNote;
-      const button = makeAction("note", t("Save as note"), () => {
+      const button = makeAction("note", "归档为笔记", () => {
         button.disabled = true;
         void save()
           .then((text) => showFeedback(t(text)))

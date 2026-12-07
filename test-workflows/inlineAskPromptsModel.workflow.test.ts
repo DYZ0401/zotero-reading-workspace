@@ -60,7 +60,7 @@ const INLINE_ASK_PREF_KEYS = [
 
 const SELECTED_TEXT = "INLINE_ASK_PROMPTS_SELECTED_PASSAGE";
 const EXPLAIN_PROMPT =
-  "Explain this passage in plain language, using the context of the paper.";
+  "请结合论文上下文，用中文解释这段文字的含义与关键概念。公式、符号和专业术语保留原样。";
 const CLAUDE_CODE_NOTE =
   "Claude Code runs only in the sidebar. Inline Ask uses an API model from this list.";
 
@@ -247,7 +247,7 @@ describe("workflow: Inline Ask prompts and model choice", function () {
       via: "enter-in-label",
     });
     const message = JSON.stringify(edited);
-    assert.equal(edited.labelBefore, "Explain", message);
+    assert.equal(edited.labelBefore, "解释", message);
     assert.equal(edited.promptBefore, EXPLAIN_PROMPT, message);
     assert.equal(edited.labelType, "text", message);
     assert.equal(edited.promptContentEditable, "true", message);
@@ -279,7 +279,7 @@ describe("workflow: Inline Ask prompts and model choice", function () {
     // A new card shows the edited pill, and the pill sends its new prompt.
     await api.endReaderInlineAsk({ via: "escape" });
     const reopened = await openCard();
-    assert.deepEqual(reopened.pillLabels, [LABEL, "Define terms", "Translate"]);
+    assert.deepEqual(reopened.pillLabels, [LABEL, "术语释义", "翻译"]);
     await api.sendReaderInlineAsk({ pillId: "explain" });
     await answer(providerA, "WF_EDITED_PROMPT");
     assert.deepEqual(api.readReaderInlineAsk().questions, [LABEL]);
@@ -309,7 +309,7 @@ describe("workflow: Inline Ask prompts and model choice", function () {
     assert.equal(added.readerKeyStateAfter, added.readerKeyStateBefore);
     assert.deepEqual(
       added.card.pills.map((pill) => pill.label),
-      ["Explain", "Define terms", "Translate", "WF Critique"],
+      ["解释", "术语释义", "翻译", "WF Critique"],
     );
     const customId = added.card.pills[3].id;
     assert.match(customId, /^inline-ask-custom-/);
@@ -332,16 +332,12 @@ describe("workflow: Inline Ask prompts and model choice", function () {
     // The added prompt sends its full text from a new card.
     await api.endReaderInlineAsk({ via: "escape" });
     const reopened = await openCard();
-    assert.deepEqual(reopened.pillLabels, [
-      "Explain",
-      "Define terms",
-      "WF Critique",
-    ]);
+    assert.deepEqual(reopened.pillLabels, ["解释", "术语释义", "WF Critique"]);
     await api.openReaderInlineAskPromptMenu({ pillId: customId });
     const reset = await api.clickReaderInlineAskPromptMenuItem("reset");
     assert.deepEqual(
       reset.pills.map((pill) => pill.label),
-      ["Explain", "Define terms", "Translate"],
+      ["解释", "术语释义", "翻译"],
     );
     assert.notOk(readPref("inlineAskPrompts"), "Reset clears the list");
     assert.notOk(readPref("inlineAskDeletedPrompts"), "and the deletions");

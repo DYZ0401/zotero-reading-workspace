@@ -1,10 +1,10 @@
 {
   "name": "llm-for-zotero",
   "type": "module",
-  "version": "3.9.23",
-  "description": "AI research agent rooted in your Zotero library",
+  "version": "3.9.23-reading.20",
+  "description": "原生 PDF 与图文译文对照、低成本 AI 翻译、内嵌 Codex 及研究笔记",
   "config": {
-    "addonName": "llm-for-zotero",
+    "addonName": "论文阅读工作区",
     "addonID": "zotero-llm@github.com.yilewang",
     "addonRef": "llmforzotero",
     "addonInstance": "LLMForZotero",
@@ -23,7 +23,7 @@
   "scripts": {
     "start": "zotero-plugin serve",
     "postinstall": "npm --prefix packages/claude-bridge ci --no-audit --no-fund",
-    "build": "zotero-plugin build",
+    "build": "node scripts/reading-command.mjs build",
     "check:architecture": "node scripts/check-architecture-boundaries.cjs",
     "check:cycles": "node scripts/check-import-cycles.cjs",
     "check:unused-code": "node scripts/check-unused-code.cjs",
@@ -47,7 +47,9 @@
     "test:behavior:smoke": "node scripts/run-behavior-tests.mjs --tier smoke",
     "test:webchat:live": "node scripts/run-workflow-tests.mjs --webchat-live",
     "update-deps": "npm update --save",
-    "test:agent:live": "node scripts/run-workflow-tests.mjs --agent-live"
+    "test:agent:live": "node scripts/run-workflow-tests.mjs --agent-live",
+    "test:reading": "node scripts/test-reading-workspace.mjs",
+    "test:reading:native": "node scripts/reading-command.mjs native"
   },
   "dependencies": {
     "fflate": "^0.8.2",
@@ -89,5 +91,9 @@
         }
       }
     ]
+  },
+  "readingWorkspace": {
+    "upstreamCommit": "61f92e6f733d2aaf806461e763679e7371cfc7bc",
+    "channel": "manual-local"
   }
 }

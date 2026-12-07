@@ -12678,7 +12678,7 @@ function renderChatForPanel(
           doc,
           actions,
           className: "llm-message-action-note",
-          title: "Save as note",
+          title: "添加到笔记",
           responseAction: "note",
           responseTarget: actionResponseTarget,
           conversationKey: actionConversationKey,

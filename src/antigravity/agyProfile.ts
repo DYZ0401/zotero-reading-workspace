@@ -38,7 +38,8 @@ import {
   removePathQuietly,
   writeFileBytes,
 } from "../utils/geckoFs";
-import { joinLocalPath } from "../utils/localPath";
+import { joinLocalPath, isAbsoluteLocalPath } from "../utils/localPath";
+import { readStringPref } from "../utils/pluginPrefs";
 import { getRuntimePlatformInfo } from "../utils/runtimePlatform";
 
 /**
@@ -131,6 +132,10 @@ const READER_DATA_FOLDER = "reader-data";
 
 /** The folder every agy of the plugin runs in. */
 export function getAntigravityRuntimeCwd(): string {
+  const project =
+    readStringPref("readingWorkspace.agentProjectRoot").trim() ||
+    readStringPref("readingWorkspace.vaultRoot").trim();
+  if (project && isAbsoluteLocalPath(project)) return project;
   return joinLocalPath(getZoteroAgentRuntimeRootDir(), "antigravity");
 }
 

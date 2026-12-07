@@ -50,7 +50,7 @@ const SAVED_PREF_KEYS = [
 
 const SELECTED_TEXT = "INLINE_ASK_ROLLBACK_PASSAGE";
 const EXPLAIN_PROMPT =
-  "Explain this passage in plain language, using the context of the paper.";
+  "请结合论文上下文，用中文解释这段文字的含义与关键概念。公式、符号和专业术语保留原样。";
 const SAVE_FAILED_TEXT = "The conversation could not be saved to the sidebar.";
 
 function getWorkflowTestApi(): WorkflowTestApi {
@@ -328,7 +328,7 @@ describe("workflow: Inline Ask continue when the store fails partway", function 
       assert.lengthOf(withTurns, 1, JSON.stringify(chats));
       assert.equal(withTurns[0].messageCount, 4, JSON.stringify(chats));
       assert.equal(withTurns[0].userTurnCount, 2, JSON.stringify(chats));
-      assert.match(withTurns[0].title, /^Explain this passage/);
+      assert.match(withTurns[0].title, /^请结合论文上下文/);
       assert.deepEqual(
         await storedMessages(withTurns[0].conversationKey),
         expected,

@@ -76,6 +76,7 @@ import {
   type SelectedTextPageLocation,
 } from "./contextResolution";
 import { refreshLastKnownSelectedTabId } from "../../services/pdf/zoteroReaderTabs";
+import { publishReaderSelection } from "../../services/pdf/readerSelectionEvents";
 import {
   createNoteEditingSelectionTrackingLifecycle,
   type NoteEditingSelectionTrackingLifecycle,
@@ -1153,6 +1154,12 @@ let readerSelectionTrackingReaderAPI: ReaderSelectionTrackingReader<ReaderTextSe
 function getReaderSelectionTrackingHandler(): ReaderTextSelectionPopupHandler {
   if (readerSelectionTrackingHandler) return readerSelectionTrackingHandler;
   readerSelectionTrackingHandler = (event) => {
+    const workspaceHandledSelection = publishReaderSelection(event);
+    if (
+      (event as typeof event & { __readingWorkspaceStaleSelection?: boolean })
+        .__readingWorkspaceStaleSelection
+    )
+      return;
     // A new selection popup replaces any prompt box left from the last one,
     // except an Inline Ask card that holds a conversation.
     closeReaderOverlayForNewSelection(event.doc);
@@ -1176,8 +1183,10 @@ function getReaderSelectionTrackingHandler(): ReaderTextSelectionPopupHandler {
     const item = Zotero.Items.get(itemId) || null;
     const cacheKeys = getItemSelectionCacheKeys(item);
     const keys = cacheKeys.length ? cacheKeys : [itemId];
-    const showAddTextInPopup = readPopupTogglePref("showPopupAddText");
+    const showAddTextInPopup =
+      !workspaceHandledSelection && readPopupTogglePref("showPopupAddText");
     const showInlineAskInPopup =
+      !workspaceHandledSelection &&
       readPopupTogglePref("showPopupInlineAsk") &&
       isInlineAskReader(event.reader as { type?: unknown }, item);
 
@@ -1214,7 +1223,12 @@ function getReaderSelectionTrackingHandler(): ReaderTextSelectionPopupHandler {
     };
 
     if (selectedText || showAddTextInPopup || showInlineAskInPopup) {
-      let popupSentinelEl: HTMLElement | null = null;
+      let popupSentinelEl: HTMLElement | null =
+        (
+          event as typeof event & {
+            __readingWorkspaceSelectionRow?: HTMLElement;
+          }
+        ).__readingWorkspaceSelectionRow || null;
       const addTextToPanel =
         async (): Promise<ReaderPopupAddTextActionResult> => {
           const effectiveSelectedText =

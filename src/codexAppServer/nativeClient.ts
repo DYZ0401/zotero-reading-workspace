@@ -4127,11 +4127,14 @@ async function runRegisteredCodexAppServerNativeTurn(
             throw error;
           }
         }
-        if (!rawPdfMode && !thread.resumed) {
+        if (!rawPdfMode && (!thread.resumed || params.scope.kind === "paper")) {
           await setNativeThreadName({
             proc,
             threadId: thread.threadId,
-            name: params.scope.title,
+            name:
+              params.scope.kind === "paper"
+                ? params.scope.paperTitle || params.scope.title
+                : params.scope.title,
           });
         }
         if (
@@ -4155,7 +4158,10 @@ async function runRegisteredCodexAppServerNativeTurn(
               await setNativeThreadName({
                 proc,
                 threadId: thread.threadId,
-                name: params.scope.title,
+                name:
+                  params.scope.kind === "paper"
+                    ? params.scope.paperTitle || params.scope.title
+                    : params.scope.title,
               });
             }
           }

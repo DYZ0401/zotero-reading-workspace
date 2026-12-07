@@ -183,6 +183,8 @@ export function createPluginUpdateController(
   };
 
   const check = async () => {
+    // Local reading-workspace builds update through their own installation channel.
+    if (runningVersion.includes("-reading.")) return;
     if (checkInFlight || updating || disposed) return;
     checkInFlight = true;
     try {

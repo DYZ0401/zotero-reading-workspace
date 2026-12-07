@@ -72,7 +72,7 @@ function listItemContent(node: DefaultTreeAdapterTypes.Element): Node[] {
 
 export function canonicalNoteHtml(
   html: string,
-  options: { registryWorksOnly?: boolean } = {},
+  options: { registryWorksOnly?: boolean; nativeEditor?: boolean } = {},
 ): string {
   function children(
     nodes: Node[],
@@ -96,6 +96,19 @@ export function canonicalNoteHtml(
       }
       if (!("tagName" in node)) return [];
       const attrs = node.attrs
+        .filter(
+          (attr) =>
+            !(
+              options.nativeEditor &&
+              node.tagName === "a" &&
+              attr.name === "rel" &&
+              attr.value
+                .split(/\s+/)
+                .every((value) =>
+                  ["noopener", "noreferrer", "nofollow"].includes(value),
+                )
+            ),
+        )
         .map(({ name, value, namespace }) => [namespace || "", name, value])
         .sort((a, b) => JSON.stringify(a).localeCompare(JSON.stringify(b)));
       const verbatim =
@@ -109,7 +122,19 @@ export function canonicalNoteHtml(
         [
           node.tagName,
           attrs,
-          children(listItemContent(node), verbatim, blocks.has(node.tagName)),
+          options.nativeEditor &&
+          node.attrs.some((attr) => attr.name === "data-citation") &&
+          node.attrs.some(
+            (attr) =>
+              attr.name === "class" &&
+              attr.value.split(/\s+/).includes("citation"),
+          )
+            ? []
+            : children(
+                listItemContent(node),
+                verbatim,
+                blocks.has(node.tagName),
+              ),
         ],
       ];
     });

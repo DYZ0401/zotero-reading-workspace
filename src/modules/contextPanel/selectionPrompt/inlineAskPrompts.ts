@@ -2,7 +2,7 @@
  * The Inline Ask card's quick prompts (pills). A pill sends its prompt; the
  * card shows its label as the question.
  *
- * The built-ins are Explain, Define terms and Translate. The user edits,
+ * The built-ins explain, define terms and translate in Chinese. The user edits,
  * deletes, adds and resets prompts from the card's right-click menu; the
  * changes live in Inline Ask's own prefs (inlineAskPrompts and
  * inlineAskDeletedPrompts), apart from the sidebar's shortcut prefs. The
@@ -20,20 +20,21 @@ export const INLINE_ASK_PROMPT_LIST: QuickPromptList = {
   defaults: [
     {
       id: "explain",
-      label: "Explain",
+      label: "解释",
       prompt:
-        "Explain this passage in plain language, using the context of the paper.",
+        "请结合论文上下文，用中文解释这段文字的含义与关键概念。公式、符号和专业术语保留原样。",
     },
     {
       id: "define",
-      label: "Define terms",
-      prompt: "Define the technical terms in this passage.",
+      label: "术语释义",
+      prompt:
+        "请用中文解释这段文字中的专业术语，并结合本文说明其含义。保留术语原文与符号。",
     },
     {
       id: "translate",
-      label: "Translate",
-      // Names the UI language: the zh-CN copy asks for Chinese.
-      prompt: "Translate this passage into English.",
+      label: "翻译",
+      prompt:
+        "请把这段文字翻译成中文，准确保留公式、符号、数值、单位与引用编号。",
     },
   ],
   savedPref: "inlineAskPrompts",

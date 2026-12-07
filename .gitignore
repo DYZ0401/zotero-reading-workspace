@@ -3,6 +3,11 @@
 
 # Node.js
 node_modules
+.runtime/
+.cache/
+.test-results/
+__pycache__/
+*.pyc
 pnpm-lock.yaml
 yarn.lock
 
@@ -47,3 +52,7 @@ docs/
 doc/
 superpowers/
 .superpowers/
+
+# Local reading workspace build artifacts and private preview outputs
+output/
+releases/

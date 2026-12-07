@@ -1,0 +1,303 @@
+import { config } from "../../package.json";
+import { loadCodexAppServerModelCatalog } from "../codexAppServer/modelCatalog";
+import {
+  getCodexRuntimeModelPref,
+  setCodexRuntimeModelPref,
+} from "../codexAppServer/prefs";
+import { getIOUtils } from "../utils/geckoFs";
+import { isAbsoluteLocalPath } from "../utils/localPath";
+import { openPluginPreferencesTab } from "../utils/preferencesStartTab";
+import { html } from "./dom";
+import {
+  READING_FEATURE_DEFS,
+  READING_FEATURE_GROUPS,
+  applyFeaturePreset,
+  getAllFeatureFlags,
+  getReadingAgentSystem,
+  setFeatureEnabled,
+  setReadingAgentSystem,
+  type ReadingAgentSystem,
+} from "./featureFlags";
+import { activePDF2zhAI } from "./peerConfig";
+import { getSetting, setSetting } from "./providers";
+import { articleEngineLabel } from "./readingTranslation";
+
+export interface SettingsViewContext {
+  doc: Document;
+  content: HTMLElement;
+  attachment: Zotero.Item;
+  closed: () => boolean;
+  say: (message: string, error?: boolean) => void;
+  button: (
+    label: string,
+    onClick: () => void | Promise<void>,
+  ) => HTMLButtonElement;
+  reloadDocument: (forceMineru: boolean) => Promise<void>;
+  applyCodexDefaults: () => void;
+  switchAgentSystem: (system: ReadingAgentSystem) => Promise<void>;
+  exportPortable?: () => Promise<void>;
+  importPortable?: () => Promise<void>;
+  refreshWorkspace: () => void;
+}
+
+export function renderSettingsView(ctx: SettingsViewContext): void {
+  const { doc, content, attachment } = ctx;
+  const form = html(doc, "div", undefined, "rw-form");
+
+  // 1. Feature Switches (all default true, live update)
+  const flagsBox = html(doc, "section", undefined, "rw-form rw-feature-flags");
+  flagsBox.append(html(doc, "h3", "阅读工作区功能开关（默认全开）"));
+  const presetRow = html(doc, "div", undefined, "rw-actions");
+  presetRow.append(
+    ctx.button("全部开启（默认）", () => {
+      applyFeaturePreset("all");
+      ctx.say("已恢复全部功能开启。");
+      ctx.refreshWorkspace();
+    }),
+    ctx.button("仅保留核心功能", () => {
+      applyFeaturePreset("core");
+      ctx.say("已切换为仅核心双语与标注模式。");
+      ctx.refreshWorkspace();
+    }),
+    ctx.button("在 Zotero 首选项中打开", () => {
+      openPluginPreferencesTab(
+        `${config.addonRef}-preferences`,
+        "reading-workspace",
+      );
+    }),
+  );
+  flagsBox.append(presetRow);
+
+  const currentFlags = getAllFeatureFlags();
+  for (const group of READING_FEATURE_GROUPS) {
+    const details = html(doc, "details", undefined, "rw-feature-group");
+    details.open = group.id === "reading" || group.id === "research";
+    details.append(html(doc, "summary", group.label));
+    for (const def of READING_FEATURE_DEFS.filter(
+      (d) => d.group === group.id,
+    )) {
+      const row = html(doc, "label", undefined, "rw-feature-toggle");
+      row.title = def.description;
+      const checkbox = html(doc, "input") as HTMLInputElement;
+      checkbox.type = "checkbox";
+      checkbox.checked = currentFlags[def.key];
+      checkbox.dataset.featureKey = def.key;
+      checkbox.addEventListener("change", () => {
+        setFeatureEnabled(def.key, checkbox.checked);
+        ctx.say(`${def.label} 已${checkbox.checked ? "开启" : "关闭"}`);
+      });
+      const textWrap = html(doc, "span", undefined, "rw-feature-toggle-text");
+      textWrap.append(
+        html(doc, "strong", def.label),
+        html(doc, "small", def.description),
+      );
+      row.append(checkbox, textWrap);
+      details.append(row);
+    }
+    flagsBox.append(details);
+  }
+  form.append(flagsBox);
+
+  // 2. AI Agent Runtime & Defaults
+  const ai = html(doc, "section", undefined, "rw-form rw-ai-defaults");
+  ai.append(html(doc, "h3", "AI 问答默认设置"));
+  const runtimeLabel = html(doc, "label", "工作区 Agent 运行时");
+  const runtimeSelect = html(doc, "select") as HTMLSelectElement;
+  for (const [value, label] of [
+    ["codex", "Codex（本机 App Server）"],
+    ["antigravity", "Antigravity（本机 ACP）"],
+    ["claude", "Claude Code（本机桥接）"],
+  ] as const) {
+    const opt = html(doc, "option", label);
+    opt.value = value;
+    runtimeSelect.append(opt);
+  }
+  runtimeSelect.value = getReadingAgentSystem();
+  runtimeSelect.addEventListener("change", () => {
+    const next = runtimeSelect.value as ReadingAgentSystem;
+    setReadingAgentSystem(next);
+    void ctx.switchAgentSystem(next);
+  });
+  runtimeLabel.append(runtimeSelect);
+
+  const projectLabel = html(doc, "label", "默认项目目录（Agent 工作目录）");
+  const project = html(doc, "input");
+  project.id = "rw-agent-project";
+  project.value = getSetting("agentProjectRoot", getSetting("vaultRoot"));
+  project.autocomplete = "off";
+  projectLabel.append(project);
+
+  const modelLabel = html(doc, "label", "默认问答模型");
+  const model = html(doc, "input");
+  model.id = "rw-agent-model";
+  model.value = getCodexRuntimeModelPref();
+  model.placeholder = "留空使用已登录 Agent 的默认模型";
+  const choicesID = `rw-agent-model-options-${attachment.libraryID}-${attachment.key}`;
+  model.setAttribute("list", choicesID);
+  const choices = html(doc, "datalist");
+  choices.id = choicesID;
+  modelLabel.append(model);
+
+  ai.append(
+    runtimeLabel,
+    projectLabel,
+    modelLabel,
+    choices,
+    html(
+      doc,
+      "p",
+      "默认项目和模型从下一轮问答起生效；后台生成精读草稿、术语表、矩阵和核验会在独立临时任务中运行，不污染当前对话记录。",
+    ),
+    ctx.button("读取可用模型", async () => {
+      ctx.say("正在读取本机 Codex 的模型列表…");
+      const catalog = await loadCodexAppServerModelCatalog({});
+      if (!model.isConnected || ctx.closed()) return;
+      choices.replaceChildren(
+        ...catalog.models.map((entry) => {
+          const option = html(
+            doc,
+            "option",
+            entry.displayName + (entry.isDefault ? "（Codex 默认）" : ""),
+          );
+          option.value = entry.model;
+          return option;
+        }),
+      );
+      ctx.say(
+        `已读取 ${catalog.models.length} 个可用模型，可在默认问答模型中选择。`,
+      );
+    }),
+    ctx.button("保存问答默认设置", async () => {
+      const path = project.value.trim();
+      if (path) {
+        if (!isAbsoluteLocalPath(path))
+          throw new Error("项目目录请填写完整路径。");
+        const stat = await getIOUtils()?.stat?.(path);
+        if (stat?.type !== "directory")
+          throw new Error("项目目录不存在或不是文件夹，请重新选择。");
+      }
+      setSetting("agentProjectRoot", path);
+      setCodexRuntimeModelPref(model.value.trim());
+      ctx.applyCodexDefaults();
+      ctx.say("问答默认项目和模型已保存，从下一轮起生效。");
+    }),
+  );
+
+  // 3. Translation & Export Settings
+  form.append(ai, html(doc, "h3", "翻译与导出设置"));
+  const provider = html(doc, "select");
+  for (const [id, label] of [
+    ["inherit", "跟随 PDF2zh"],
+    ["google", "Google"],
+    ["bing", "Bing"],
+    ["deepseek", "DeepSeek"],
+    ["custom", "OpenAI 兼容服务"],
+  ]) {
+    const option = html(doc, "option", label);
+    option.value = id;
+    provider.append(option);
+  }
+  provider.value = getSetting("translationService", "inherit");
+  form.append(
+    html(doc, "label", "翻译服务"),
+    provider,
+    html(doc, "p", `当前：${articleEngineLabel()}`),
+  );
+  const fields: Array<[string, string, string, string]> = [
+    ["apiBase", "AI 服务地址", "https://api.deepseek.com", "url"],
+    ["model", "翻译模型", "deepseek-flash", "text"],
+    ["apiKey", "翻译 API Key", "", "password"],
+    ["translationTokenLimit", "单篇 token 上限（0 表示不限制）", "0", "number"],
+    ["pandocPath", "Pandoc 可执行文件路径", "", "text"],
+    [
+      "pdfPrintBrowserPath",
+      "导出 PDF 无头浏览器路径（留空自动探测）",
+      "",
+      "text",
+    ],
+    ["readingWorkflowPath", "精读工作流 SKILL.md", "", "text"],
+    ["analyticalWriterPath", "精读写作规范 SKILL.md", "", "text"],
+    [
+      "wordTemplatePath",
+      "Word 模板路径（可留空，复用正式笔记版式）",
+      "",
+      "text",
+    ],
+    ["wordReferenceKey", "参考 Word 附件 key（当前文库）", "", "text"],
+    [
+      "citationStyle",
+      "Zotero 引文样式",
+      "http://www.zotero.org/styles/ieee",
+      "text",
+    ],
+    [
+      "pythonPath",
+      "Python 可执行文件路径",
+      Zotero.isWin ? "python.exe" : "/usr/bin/python3",
+      "text",
+    ],
+  ];
+  const inputs = new Map<string, HTMLInputElement>();
+  for (const [key, label, fallback, type] of fields) {
+    const l = html(doc, "label", label);
+    const input = html(doc, "input");
+    input.type = type;
+    input.value = getSetting(key, fallback);
+    input.autocomplete = "off";
+    l.append(input);
+    form.append(l);
+    inputs.set(key, input);
+  }
+
+  const tools = html(doc, "details");
+  const summary = html(doc, "summary", "图文内容");
+  tools.append(
+    summary,
+    ctx.button("重新读取正文", () => ctx.reloadDocument(false)),
+    ctx.button("使用 MinerU 解析", () => ctx.reloadDocument(true)),
+  );
+  form.append(tools);
+  form.append(
+    ctx.button("沿用 PDF2zh 的 AI 配置", () => {
+      const current = activePDF2zhAI();
+      if (!current) {
+        ctx.say("PDF2zh 中没有已启用的 AI 服务配置。", true);
+        return;
+      }
+      provider.value = "custom";
+      inputs.get("apiBase")!.value = current.apiBase;
+      inputs.get("model")!.value = current.model;
+      inputs.get("apiKey")!.value = current.apiKey;
+      ctx.say("已填入现有配置，保存后用于段落和划词翻译。");
+    }),
+    ctx.button("保存设置", () => {
+      setSetting("translationService", provider.value);
+      for (const [key, input] of inputs) setSetting(key, input.value.trim());
+      ctx.say("设置已保存。切换 Agent 运行时或功能开关立即生效。");
+    }),
+  );
+
+  // 4. Portable Config Export / Import
+  if (ctx.exportPortable || ctx.importPortable) {
+    const portBox = html(doc, "section", undefined, "rw-form");
+    portBox.append(html(doc, "h3", "迁移与备份（不含密钥）"));
+    const portActions = html(doc, "div", undefined, "rw-actions");
+    if (ctx.exportPortable) {
+      portActions.append(ctx.button("导出便携配置 JSON", ctx.exportPortable));
+    }
+    if (ctx.importPortable) {
+      portActions.append(ctx.button("导入便携配置 JSON", ctx.importPortable));
+    }
+    portBox.append(portActions);
+    form.append(portBox);
+  }
+
+  form.append(
+    html(
+      doc,
+      "p",
+      "图文翻译跟随所选服务；切换服务只影响后续任务。版式译文 PDF 在“更多”中单独生成。",
+    ),
+  );
+  content.append(form);
+}

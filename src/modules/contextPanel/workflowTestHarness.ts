@@ -7731,6 +7731,7 @@ async function readWorkflowNativeSelectionDraft(
     await Zotero.Promise.delay(50);
   }
   const ranges = view?._selectionRanges;
+  let built: any;
   if (
     ranges?.length &&
     typeof view?._getAnnotationFromSelectionRanges === "function"
@@ -7738,75 +7739,403 @@ async function readWorkflowNativeSelectionDraft(
     const annotation = unwrap(
       view._getAnnotationFromSelectionRanges(ranges, "highlight"),
     );
+    built = annotation;
     if (usable(annotation))
       return {
         source: "_primaryView._getAnnotationFromSelectionRanges",
         annotation: copy(annotation),
       };
   }
+  const dom = unwrap(view?._iframeWindow)?.getSelection?.();
+  await recordWorkflowNativeMouse({
+    phase: "pdf-draft-missing",
+    selectedText,
+    popupText: unwrap(unwrap(view?._selectionPopup)?.annotation)?.text,
+    popupPosition: unwrap(unwrap(view?._selectionPopup)?.annotation)?.position,
+    builtText: built?.text,
+    builtPosition: built?.position,
+    rangeCount: ranges?.length,
+    ranges: ranges
+      ? Array.from(ranges as any[], (range: any) => ({
+          pageIndex: range.pageIndex,
+          collapsed: range.collapsed,
+          position: range.position,
+          anchor: range.anchor,
+          head: range.head,
+        }))
+      : undefined,
+    domText: dom?.toString(),
+    domCollapsed: dom?.isCollapsed,
+    nativeTextSelection: !!view?._nativeTextSelection,
+    viewConstructor: view?.constructor?.name,
+    tool: view?._tool?.type,
+    pages: Object.keys(view?._pdfPages || {}),
+  });
   return { source: "none", annotation: null };
 }
 
 /**
- * Selects `range` (text-layer nodes in the PDF view) the way a user does:
- * a mouse press on its first character, a move to its last, a release.
- * Zotero's desktop PDF view ignores DOM selections and builds its own
- * selection, popup and annotation draft from these events.
+ * Real widget input is blocked by first-run add-on guides in a fresh profile.
+ * Close only those guides in the isolated harness, never in a user's profile.
  */
-async function dragWorkflowPdfSelection(selected: {
-  doc: Document;
-  range: Range;
-}): Promise<void> {
-  const viewWindow = selected.doc.defaultView;
-  const rects = Array.from(selected.range.getClientRects() || []).filter(
-    (rect) => rect.width > 0 && rect.height > 0,
-  );
-  if (!viewWindow?.MouseEvent || !rects.length)
-    throw new Error("The PDF view window or the selection rects are missing");
-  const first = rects[0];
-  const last = rects[rects.length - 1];
-  const start = { x: first.left + 1, y: first.top + first.height / 2 };
-  const end = { x: last.right - 1, y: last.top + last.height / 2 };
-  selected.doc.defaultView?.getSelection?.()?.removeAllRanges();
-  const fire = (
-    type: string,
-    point: { x: number; y: number },
-    extra: Record<string, unknown>,
-  ) => {
-    const target =
-      selected.doc.elementFromPoint(point.x, point.y) ||
-      selected.doc.body ||
-      selected.doc.documentElement;
-    const init = cloneEventInitIntoWindow(
-      {
-        bubbles: true,
-        cancelable: true,
-        composed: true,
-        clientX: point.x,
-        clientY: point.y,
-        screenX: point.x,
-        screenY: point.y,
-        button: 0,
-        ...extra,
-      },
-      viewWindow,
+const workflowNativeMouseDiagnostics: unknown[] = [];
+async function prepareWorkflowNativeMouse(
+  doc: Document,
+  chromeWindow?: Window,
+) {
+  assertWorkflowTestEnabled();
+  if (!/\.scaffold[\\/]test[\\/]data$/.test(Zotero.DataDirectory.dir))
+    throw new Error(
+      "Native mouse fixture preparation requires an isolated workflow profile",
     );
-    const PointerCtor = (viewWindow as unknown as { PointerEvent?: any })
-      .PointerEvent;
-    const event =
-      type.startsWith("pointer") && PointerCtor
-        ? new PointerCtor(type, init)
-        : new viewWindow.MouseEvent(type, init);
-    target.dispatchEvent(event);
+  const documents = new Set<Document>([doc]);
+  for (const win of [chromeWindow, Zotero.getMainWindow?.()])
+    if (win?.document) documents.add(win.document);
+  let current: Window | null = doc.defaultView;
+  for (let i = 0; current && i < 5; i++) {
+    try {
+      documents.add(current.document);
+      const frame = current.frameElement;
+      current = frame?.ownerDocument.defaultView || null;
+    } catch {
+      break;
+    }
+  }
+  const guides: Array<{ url: string; count: number; masks: number }> = [];
+  for (const surface of documents) {
+    const panels = Array.from(
+      surface.querySelectorAll(".guide-panel"),
+    ) as HTMLElement[];
+    for (const guide of panels)
+      (guide.querySelector("#close-button") as HTMLElement | null)?.click();
+    if (panels.length) await Zotero.Promise.delay(100);
+    let masks = 0;
+    for (const node of [...surface.documentElement.children])
+      if (
+        node.localName === "svg" &&
+        node.querySelector('rect[mask="url(#mask)"]')
+      ) {
+        node.remove();
+        masks++;
+      }
+    if (panels.length || masks)
+      guides.push({ url: surface.URL, count: panels.length, masks });
+  }
+  chromeWindow?.focus();
+  await recordWorkflowNativeMouse({ phase: "prepare", guides });
+}
+function workflowNativeHit(doc: Document, x: number, y: number) {
+  try {
+    const hit = doc.elementFromPoint(x, y);
+    return {
+      url: doc.URL,
+      x,
+      y,
+      hit: hit
+        ? {
+            tag: hit.localName,
+            id: hit.id,
+            class: hit.getAttribute("class"),
+            userSelect: doc.defaultView?.getComputedStyle(hit)?.userSelect,
+          }
+        : null,
+    };
+  } catch (error) {
+    return { x, y, unavailable: String(error) };
+  }
+}
+async function recordWorkflowNativeMouse(value: unknown) {
+  // A reader closes between test cases. Keep plain data, never its wrapped objects.
+  let snapshot: unknown;
+  try {
+    snapshot = JSON.parse(JSON.stringify(value));
+  } catch (error) {
+    snapshot = { phase: "diagnostic-unavailable", error: String(error) };
+  }
+  workflowNativeMouseDiagnostics.push(snapshot);
+  if (workflowNativeMouseDiagnostics.length > 100)
+    workflowNativeMouseDiagnostics.shift();
+  const io = (globalThis as any).IOUtils;
+  const path =
+    Zotero.DataDirectory.dir.replace(/\.scaffold[\\/]test[\\/]data$/, "") +
+    ".test-results/workflow-native-mouse.json";
+  if (io?.writeUTF8)
+    await io.writeUTF8(
+      path,
+      JSON.stringify(workflowNativeMouseDiagnostics, null, 2),
+    );
+}
+function workflowNativeMouse(doc: Document) {
+  const win = (Components.utils as any).unwaiveXrays(doc.defaultView);
+  const utils = win?.windowUtils;
+  if (!utils?.sendMouseEvent)
+    throw new Error(`Trusted native mouse input is unavailable for ${doc.URL}`);
+  let buttons = 0;
+  return {
+    send(type: string, x: number, y: number) {
+      if (type === "mousedown") buttons = 1;
+      if (type === "mouseup") buttons = 0;
+      utils.sendMouseEvent(
+        type,
+        x,
+        y,
+        0,
+        type === "mousemove" ? 0 : 1,
+        0,
+        false,
+        0,
+        1,
+        false,
+        false,
+        buttons,
+      );
+    },
   };
-  fire("mousedown", start, { buttons: 1, detail: 1 });
-  await Zotero.Promise.delay(30);
-  fire("pointermove", end, { buttons: 1, pointerType: "mouse" });
-  await Zotero.Promise.delay(60);
-  fire("pointermove", end, { buttons: 1, pointerType: "mouse" });
-  await Zotero.Promise.delay(30);
-  fire("pointerup", end, { buttons: 0, pointerType: "mouse" });
-  fire("mouseup", end, { buttons: 0, detail: 1 });
+}
+/** Native PDF glyphs and PDF.js DOM spans can have different letter advances. */
+async function workflowPdfGlyphEndpoints(input: {
+  reader: _ZoteroTypes.ReaderInstance;
+  pageIndex: number;
+  selectedText: string;
+}) {
+  const unwrap = (value: any) => (Components.utils as any).waiveXrays(value);
+  const view = unwrap(
+    unwrap((input.reader as any)._internalReader)._primaryView,
+  );
+  await view._ensureBasicPageData(input.pageIndex);
+  const chars = Array.from(
+    view._pdfPages[input.pageIndex]?.chars || [],
+  ) as any[];
+  const offsets: Array<{ index: number; start: number; end: number }> = [];
+  let text = "";
+  chars.forEach((char, index) => {
+    if (char.ignorable) return;
+    const start = text.length;
+    text += char.c || "";
+    offsets.push({ index, start, end: text.length });
+    if (char.spaceAfter || char.lineBreakAfter) text += " ";
+    if (char.paragraphBreakAfter) text += " ";
+  });
+  const at = text.indexOf(input.selectedText);
+  if (at < 0 || text.indexOf(input.selectedText, at + 1) >= 0)
+    throw new Error(
+      "The expected PDF passage does not have a unique native glyph range",
+    );
+  const from = offsets.find((offset) => offset.end > at),
+    to = offsets.find((offset) => offset.end >= at + input.selectedText.length);
+  if (!from || !to) throw new Error("Native glyph boundaries are missing");
+  const win = unwrap(view._iframeWindow),
+    viewer = win.PDFViewerApplication.pdfViewer,
+    page = viewer.getPageView(input.pageIndex),
+    bounds = page.div.getBoundingClientRect();
+  const point = (char: any, end: boolean) => {
+    const [x0, y0, x1, y1] = Array.from(char.rect) as number[];
+    const rotation = ((Number(char.rotation) || 0) + 360) % 360;
+    let x = (x0 + x1) / 2,
+      y = (y0 + y1) / 2;
+    const fraction = end ? 0.85 : 0.15;
+    if (rotation === 90 || rotation === 270)
+      y = y0 + (y1 - y0) * (rotation === 270 ? 1 - fraction : fraction);
+    else x = x0 + (x1 - x0) * (rotation === 180 ? 1 - fraction : fraction);
+    const p = page.viewport.convertToViewportPoint(x, y);
+    return {
+      x: bounds.left + page.div.clientLeft + p[0],
+      y: bounds.top + page.div.clientTop + p[1],
+    };
+  };
+  return {
+    start: point(chars[from.index], false),
+    end: point(chars[to.index], true),
+    from: from.index,
+    to: to.index,
+    nativeText: text.slice(from.start, to.end),
+    firstRect: Array.from(chars[from.index].rect),
+    lastRect: Array.from(chars[to.index].rect),
+    layout: {
+      scale: Number(page.viewport.scale),
+      viewerScale: Number(viewer.currentScale),
+      left: bounds.left,
+      top: bounds.top,
+      width: bounds.width,
+      height: bounds.height,
+      viewportWidth: viewer.container.clientWidth,
+      viewportHeight: viewer.container.clientHeight,
+      scrolling: Boolean(view._scrolling),
+    },
+  };
+}
+async function stableWorkflowPdfGlyphEndpoints(
+  input: Parameters<typeof workflowPdfGlyphEndpoints>[0],
+) {
+  let previous = "",
+    stable = 0;
+  for (let attempt = 0; attempt < 30; attempt++) {
+    const points = await workflowPdfGlyphEndpoints(input),
+      geometry = JSON.stringify(points.layout);
+    stable = geometry === previous ? stable + 1 : 0;
+    if (stable >= 3 && !points.layout.scrolling) return points;
+    previous = geometry;
+    await Zotero.Promise.delay(30);
+  }
+  throw new Error("Native PDF glyph geometry did not settle before dragging");
+}
+/** Move the real pointer between native glyph edges; Zotero builds the draft. */
+async function dragWorkflowPdfSelection(
+  selected: { doc: Document; range: Range },
+  input: {
+    reader: _ZoteroTypes.ReaderInstance;
+    pageIndex: number;
+    selectedText: string;
+  },
+): Promise<void> {
+  await prepareWorkflowNativeMouse(selected.doc);
+  const unwrap = (value: any) => (Components.utils as any).waiveXrays(value);
+  const view = unwrap(
+    unwrap((input.reader as any)._internalReader)._primaryView,
+  );
+  const container = unwrap(view._iframeWindow).PDFViewerApplication.pdfViewer
+    .container;
+  const safeBounds = () => {
+    const rect = container.getBoundingClientRect();
+    // Native AutoScroll starts within 25px of the viewport's edges.
+    return {
+      left: rect.left + container.clientLeft + 32,
+      right: rect.left + container.clientLeft + container.clientWidth - 32,
+      top: rect.top + container.clientTop + 32,
+      bottom: rect.top + container.clientTop + container.clientHeight - 32,
+    };
+  };
+  const revealGlyphs = async () => {
+    const points = await workflowPdfGlyphEndpoints(input),
+      bounds = safeBounds();
+    const x0 = Math.min(points.start.x, points.end.x),
+      x1 = Math.max(points.start.x, points.end.x);
+    const y0 = Math.min(points.start.y, points.end.y),
+      y1 = Math.max(points.start.y, points.end.y);
+    if (
+      x1 - x0 > bounds.right - bounds.left ||
+      y1 - y0 > bounds.bottom - bounds.top
+    )
+      throw new Error(
+        "The real PDF selection does not fit safely inside the viewport",
+      );
+    if (x1 > bounds.right) container.scrollLeft += x1 - bounds.right;
+    else if (x0 < bounds.left) container.scrollLeft += x0 - bounds.left;
+    if (y1 > bounds.bottom) container.scrollTop += y1 - bounds.bottom;
+    else if (y0 < bounds.top) container.scrollTop += y0 - bounds.top;
+    return stableWorkflowPdfGlyphEndpoints(input);
+  };
+  let glyphs = await revealGlyphs();
+  for (const point of [glyphs.start, glyphs.end]) {
+    const bounds = safeBounds();
+    if (
+      point.x < bounds.left - 1 ||
+      point.x > bounds.right + 1 ||
+      point.y < bounds.top - 1 ||
+      point.y > bounds.bottom + 1 ||
+      !selected.doc.elementFromPoint(point.x, point.y)?.closest(".page")
+    )
+      throw new Error("Real PDF drag endpoints must hit visible page content");
+  }
+  const start = glyphs.start,
+    trajectory = [glyphs];
+  let end = glyphs.end;
+  const events: unknown[] = [];
+  const observe = (event: Event) =>
+    events.push({
+      type: event.type,
+      trusted: event.isTrusted,
+      buttons: (event as MouseEvent).buttons,
+      target: (event.target as Element)?.localName,
+    });
+  for (const type of [
+    "mousedown",
+    "mousemove",
+    "mouseup",
+    "pointerdown",
+    "pointerup",
+  ])
+    selected.doc.addEventListener(type, observe, true);
+  selected.doc.defaultView?.getSelection()?.removeAllRanges();
+  const native = workflowNativeMouse(selected.doc);
+  try {
+    native.send("mousemove", start.x, start.y);
+    native.send("mousedown", start.x, start.y);
+    // Focusing the PDF can resize its sidebar and recompute page-width zoom.
+    glyphs = await revealGlyphs();
+    trajectory.push(glyphs);
+    for (let i = 1; i <= 8; i++) {
+      glyphs = await workflowPdfGlyphEndpoints(input);
+      trajectory.push(glyphs);
+      end = glyphs.end;
+      native.send(
+        "mousemove",
+        glyphs.start.x + ((end.x - glyphs.start.x) * i) / 8,
+        glyphs.start.y + ((end.y - glyphs.start.y) * i) / 8,
+      );
+      await Zotero.Promise.delay(25);
+    }
+    // Zotero throttles pointermove to 50ms. Keep this one real drag down until
+    // its native ranges reach the final glyph; mouseup does not flush the move.
+    const startedAt = Date.now();
+    while (true) {
+      const ranges = view._selectionRanges || [];
+      if (
+        ranges.length === 1 &&
+        ranges[0].pageIndex === input.pageIndex &&
+        Math.min(ranges[0].anchorOffset, ranges[0].headOffset) ===
+          glyphs.from &&
+        Math.max(ranges[0].anchorOffset, ranges[0].headOffset) === glyphs.to + 1
+      )
+        break;
+      if (Date.now() - startedAt > 1500)
+        throw new Error(
+          "The real PDF drag did not reach its last native glyph before release",
+        );
+      glyphs = await workflowPdfGlyphEndpoints(input);
+      end = glyphs.end;
+      native.send("mousemove", end.x, end.y);
+      await Zotero.Promise.delay(25);
+    }
+  } finally {
+    // Re-read even at release: an old client coordinate can stop several glyphs early.
+    let releaseError: string | undefined;
+    try {
+      glyphs = await workflowPdfGlyphEndpoints(input);
+      trajectory.push(glyphs);
+      const bounds = safeBounds();
+      end = {
+        x: Math.max(bounds.left, Math.min(bounds.right, glyphs.end.x)),
+        y: Math.max(bounds.top, Math.min(bounds.bottom, glyphs.end.y)),
+      };
+      native.send("mousemove", end.x, end.y);
+    } catch (error) {
+      // Release the button at its last known endpoint even if the reader closed.
+      releaseError = String(error);
+    }
+    native.send("mouseup", end.x, end.y);
+    // Reader's mouseup AutoScroll listener does not itself invoke disable().
+    // A normal released-pointer move resets its vector and ends the gesture.
+    native.send("mousemove", end.x, end.y);
+    for (const type of [
+      "mousedown",
+      "mousemove",
+      "mouseup",
+      "pointerdown",
+      "pointerup",
+    ])
+      selected.doc.removeEventListener(type, observe, true);
+    await recordWorkflowNativeMouse({
+      phase: "pdf-drag",
+      start: workflowNativeHit(selected.doc, start.x, start.y),
+      end: workflowNativeHit(selected.doc, end.x, end.y),
+      glyphs,
+      trajectory,
+      releaseError,
+      events,
+    });
+  }
+  await Zotero.Promise.delay(180);
 }
 
 async function dispatchWorkflowReaderSelectionPopup(input: {
@@ -7829,7 +8158,7 @@ async function dispatchWorkflowReaderSelectionPopup(input: {
   const selected = await selectWorkflowPdfText(input);
   let draft: WorkflowTestReaderSelectionDraft | null = null;
   if (input.draft === "native" || input.draft === "native_cross_page") {
-    await dragWorkflowPdfSelection(selected);
+    await dragWorkflowPdfSelection(selected, input);
     draft = await readWorkflowNativeSelectionDraft(
       input.reader,
       input.selectedText,
@@ -7999,7 +8328,11 @@ async function readNativeReaderPopupGeometry(input: {
       }
     })();
     await Zotero.Promise.delay(300);
-    await dragWorkflowPdfSelection(selected);
+    await dragWorkflowPdfSelection(selected, {
+      reader,
+      pageIndex: input.pageIndex,
+      selectedText: input.selectedText,
+    });
     const startedAt = Date.now();
     while (!measured && Date.now() - startedAt < 5000)
       await Zotero.Promise.delay(25);
@@ -8491,7 +8824,11 @@ async function openNativeReaderInlineAsk(input: {
       }
     })();
     await Zotero.Promise.delay(300);
-    await dragWorkflowPdfSelection(selected);
+    await dragWorkflowPdfSelection(selected, {
+      reader,
+      pageIndex: input.pageIndex,
+      selectedText: input.selectedText,
+    });
     const startedAt = Date.now();
     while (!result && Date.now() - startedAt < 5000)
       await Zotero.Promise.delay(25);
@@ -9166,45 +9503,11 @@ async function clickReaderInlineAskTextSize(
   };
 }
 
-/**
- * The chrome window that holds the reader, and where the reader's document
- * sits in it: native mouse events enter at the window's widget, so a point
- * in the reader document needs the reader frame's offset added.
- */
-function nativeMouseTarget(state: NonNullable<typeof workflowInlineAsk>): {
-  send: (type: string, x: number, y: number) => void;
-} {
-  const readerWin = state.popupDoc.defaultView;
-  const frame = ((state.reader as unknown as { _iframe?: HTMLElement })
-    ._iframe || readerWin?.frameElement) as HTMLElement | null;
-  const chromeWin =
-    (state.reader as unknown as { _window?: Window })._window ||
-    (Zotero.getMainWindow?.() as Window | undefined);
-  const utils = (
-    chromeWin as unknown as {
-      windowUtils?: {
-        sendMouseEvent: (
-          type: string,
-          x: number,
-          y: number,
-          button: number,
-          clickCount: number,
-          modifiers: number,
-        ) => void;
-      };
-    }
-  )?.windowUtils;
-  if (!frame || !utils) {
-    throw new Error(
-      `Native mouse events are unavailable for this reader (frame ${Boolean(frame)}, chrome window ${Boolean(chromeWin)}, windowUtils ${Boolean(utils)})`,
-    );
-  }
-  return {
-    send: (type, x, y) => {
-      const origin = frame.getBoundingClientRect();
-      utils.sendMouseEvent(type, origin.left + x, origin.top + y, 0, 1, 0);
-    },
-  };
+/** Native widget events use this content window's document coordinates. */
+async function nativeMouseTarget(state: NonNullable<typeof workflowInlineAsk>) {
+  const chromeWin = (state.reader as unknown as { _window?: Window })._window;
+  await prepareWorkflowNativeMouse(state.popupDoc, chromeWin);
+  return workflowNativeMouse(state.popupDoc);
 }
 
 /** A real drag over the characters [fromChar, toChar) of an answer. */
@@ -9216,20 +9519,52 @@ async function dragReaderInlineAskNative(
   endX: number,
   endY: number,
 ): Promise<void> {
-  const native = nativeMouseTarget(state);
-  native.send("mousemove", startX, startY);
-  native.send("mousedown", startX, startY);
-  await Zotero.Promise.delay(30);
-  const steps = 5;
-  for (let step = 1; step <= steps; step++) {
-    native.send(
+  const native = await nativeMouseTarget(state);
+  const events: unknown[] = [];
+  const observe = (event: Event) =>
+    events.push({
+      type: event.type,
+      trusted: event.isTrusted,
+      buttons: (event as MouseEvent).buttons,
+      target: (event.target as Element)?.localName,
+    });
+  for (const type of [
+    "mousedown",
+    "mousemove",
+    "mouseup",
+    "pointerdown",
+    "pointerup",
+  ])
+    state.popupDoc.addEventListener(type, observe, true);
+  try {
+    native.send("mousemove", startX, startY);
+    native.send("mousedown", startX, startY);
+    await Zotero.Promise.delay(30);
+    for (let step = 1; step <= 8; step++) {
+      native.send(
+        "mousemove",
+        startX + ((endX - startX) * step) / 8,
+        startY + ((endY - startY) * step) / 8,
+      );
+      await Zotero.Promise.delay(20);
+    }
+  } finally {
+    native.send("mouseup", endX, endY);
+    for (const type of [
+      "mousedown",
       "mousemove",
-      startX + ((endX - startX) * step) / steps,
-      startY + ((endY - startY) * step) / steps,
-    );
-    await Zotero.Promise.delay(20);
+      "mouseup",
+      "pointerdown",
+      "pointerup",
+    ])
+      state.popupDoc.removeEventListener(type, observe, true);
+    await recordWorkflowNativeMouse({
+      phase: "inline-answer-drag",
+      start: workflowNativeHit(state.popupDoc, startX, startY),
+      end: workflowNativeHit(state.popupDoc, endX, endY),
+      events,
+    });
   }
-  native.send("mouseup", endX, endY);
   await Zotero.Promise.delay(150);
 }
 
@@ -9427,7 +9762,7 @@ async function clickReaderInlineAskSelectionAction(
   const rect = button.getBoundingClientRect();
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
-  const native = nativeMouseTarget(state);
+  const native = await nativeMouseTarget(state);
   native.send("mousemove", x, y);
   native.send("mousedown", x, y);
   native.send("mouseup", x, y);
@@ -9474,7 +9809,7 @@ async function removeReaderInlineAskComposerQuote(
   const rect = remove.getBoundingClientRect();
   const x = rect.left + rect.width / 2;
   const y = rect.top + rect.height / 2;
-  const native = nativeMouseTarget(state);
+  const native = await nativeMouseTarget(state);
   native.send("mousemove", x, y);
   native.send("mousedown", x, y);
   native.send("mouseup", x, y);
@@ -14151,6 +14486,40 @@ export function installWorkflowTestHarness(targetAddon: {
     exerciseModelQuoteChipShowInAnswer,
     exerciseAssistantSelectionShowInAnswer,
     exerciseAssistantSelectionNoteSave,
+    exerciseResponseNoteDestination: async (input) => {
+      assertWorkflowTestEnabled();
+      const { runResponseMenuAction } =
+        await import("./setupHandlers/controllers/menuActionController");
+      const doc = Zotero.getMainWindow().document;
+      const body = doc.createElementNS("http://www.w3.org/1999/xhtml", "div");
+      doc.documentElement.append(body);
+      const statuses: string[] = [];
+      try {
+        await runResponseMenuAction(
+          {
+            body,
+            isGlobalMode: () => false,
+            logError: (_message: string, error: unknown) => {
+              throw error;
+            },
+            captureOwnership: () => () => true,
+          } as any,
+          "note",
+          {
+            item: Zotero.Items.get(input.itemId),
+            contentText: input.text,
+            queryText: input.question,
+            modelName: "Local Agent",
+          } as any,
+          (text) => {
+            statuses.push(text);
+          },
+        );
+        return statuses;
+      } finally {
+        body.remove();
+      }
+    },
     exerciseAssistantSelectionPromptDismissal,
     cleanupFixture,
     listPanelHistory,

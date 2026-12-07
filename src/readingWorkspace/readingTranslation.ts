@@ -1,0 +1,729 @@
+import { getSetting } from "./providers";
+import { pdf2zhPreference } from "./peerConfig";
+import { fingerprint, samePaper } from "./document";
+import { readJSON, writeJSON } from "./store";
+import { protectTranslation } from "./translation";
+import { preparedMathSource } from "./nativeInlineMath";
+import { isMarginText } from "./articleLayout";
+import type {
+  ArticleTranslation,
+  PaperRef,
+  ReadingDocument,
+  ReadingUnit,
+  TranslationUsage,
+  UnitResult,
+} from "./types";
+// Preserve callers of the original module while presentation depends on types only.
+export type { ArticleTranslation, TranslationUsage, UnitResult } from "./types";
+export interface BatchInput {
+  units: Array<{ id: string; text: string }>;
+  paragraphs: Array<{ context: string; ids: string[] }>;
+  glossary: string;
+  title: string;
+  extractGlossary: boolean;
+}
+export interface BatchOutput {
+  translations: Array<{ id: string; text: string }>;
+  glossary?: string;
+  usage?: TranslationUsage;
+}
+export interface ArticleEngine {
+  id: string;
+  label: string;
+  ai: boolean;
+  maxBatchSize?: number;
+  translate(batch: BatchInput, signal: AbortSignal): Promise<BatchOutput>;
+}
+export const estimateTokens = (text: string) =>
+  Math.ceil(
+    (text.match(/[\u0000-\u007f]/g)?.length || 0) / 3.5 +
+      (text.match(/[^\u0000-\u007f]/g)?.length || 0) * 1.1,
+  );
+const name = (paper: PaperRef) =>
+  `article-translation-${fingerprint(paper.libraryURI + paper.attachmentKey)}.json`;
+export async function loadArticleTranslation(
+  document: ReadingDocument,
+): Promise<ArticleTranslation> {
+  const prior = await readJSON<ArticleTranslation>(name(document.paper));
+  const rows: Record<string, UnitResult> = {};
+  for (const unit of document.units || []) {
+    const old = prior?.rows?.[unit.blockId];
+    if (
+      old &&
+      old.source === unit.quote &&
+      ["complete", "failed"].includes(old.status)
+    )
+      rows[unit.blockId] = old;
+    const local = document.localTranslations?.[unit.blockId];
+    if (local?.text && rows[unit.blockId]?.status !== "complete")
+      rows[unit.blockId] = {
+        id: unit.blockId,
+        source: unit.quote,
+        text: local.text,
+        engine: local.engine,
+        status: "complete",
+      };
+  }
+  return {
+    schema: 2,
+    paper: document.paper,
+    rows,
+    cache: prior?.schema === 2 ? prior.cache || {} : {},
+    glossary: prior?.glossary || "",
+    usage: prior?.usage || { input: 0, output: 0, cached: 0 },
+    retries: prior?.retries || 0,
+    cacheHits: 0,
+    requests: prior?.requests || 0,
+    aiRequests: prior?.aiRequests || 0,
+  };
+}
+export function saveArticleTranslation(value: ArticleTranslation) {
+  return writeJSON(name(value.paper), value);
+}
+export function articleEngineLabel(): string {
+  const selected = getSetting("translationService", "inherit");
+  return selected === "inherit"
+    ? `PDF2zh · ${pdf2zhPreference(pdf2zhPreference("engine", "pdf2zh_next") === "pdf2zh" ? "service" : "next_service", "google")}`
+    : selected;
+}
+export function configuredArticleEngine(
+  transport?: typeof Zotero.HTTP.request,
+): ArticleEngine {
+  let selected = getSetting("translationService", "inherit"),
+    entry: any;
+  if (selected === "inherit") {
+    selected = String(
+      pdf2zhPreference(
+        pdf2zhPreference("engine", "pdf2zh_next") === "pdf2zh"
+          ? "service"
+          : "next_service",
+        "google",
+      ),
+    );
+    try {
+      entry = JSON.parse(String(pdf2zhPreference("llmApis", "[]"))).find(
+        (e: any) => e.activate && e.service === selected,
+      );
+    } catch {
+      /* Report below. */
+    }
+  }
+  if (!entry && !["google", "bing", "custom"].includes(selected)) {
+    try {
+      entry = JSON.parse(String(pdf2zhPreference("llmApis", "[]"))).find(
+        (e: any) => e.activate && e.service === selected,
+      );
+    } catch {
+      /* Validate below. */
+    }
+  }
+  if (["google", "bing"].includes(selected))
+    return {
+      id: `translate-for-zotero:${selected}`,
+      label: selected === "google" ? "Google" : "Bing",
+      ai: false,
+      maxBatchSize: 1,
+      async translate(batch, signal) {
+        const api = (Zotero as any).PDFTranslate?.api;
+        if (!api?.translate)
+          throw new Error(
+            "请启用 Translate for Zotero，或在翻译设置中选择 AI 服务。",
+          );
+        const translations = [];
+        for (const unit of batch.units) {
+          if (signal.aborted) throw new Error("已暂停");
+          const response = await api.translate(unit.text, {
+            pluginID: "zotero-llm@github.com.yilewang",
+            service: selected,
+            langfrom: "en",
+            langto: "zh-CN",
+          });
+          if (signal.aborted) throw new Error("已暂停");
+          if (["fail", "error"].includes(response.status))
+            throw new Error("翻译服务暂不可用，请稍后重试。");
+          translations.push({
+            id: unit.id,
+            text: String(response.result || response.translation || ""),
+          });
+        }
+        return { translations };
+      },
+    };
+  const custom = selected === "custom" || (selected === "deepseek" && !entry);
+  const base = String(
+    custom
+      ? getSetting(
+          "translationApiBase",
+          getSetting("apiBase", "https://api.deepseek.com"),
+        )
+      : entry?.apiUrl || "",
+  )
+    .replace(/\/chat\/completions\/?$/, "")
+    .replace(/\/+$/, "");
+  const model = String(
+    custom
+      ? getSetting(
+          "translationModel",
+          getSetting("model", selected === "deepseek" ? "deepseek-flash" : ""),
+        )
+      : entry?.model || "",
+  );
+  const key = String(
+    custom
+      ? getSetting("translationApiKey", getSetting("apiKey"))
+      : entry?.apiKey || "",
+  );
+  if (!/^https?:\/\//.test(base) || !model || !key)
+    throw new Error(
+      "请在翻译设置中选择已配置的服务，或完善 PDF2zh 的当前服务配置。",
+    );
+  const parsedBase = new (Zotero.getMainWindow() as any).URL(base);
+  if (
+    parsedBase.username ||
+    parsedBase.password ||
+    parsedBase.search ||
+    parsedBase.hash
+  )
+    throw new Error("翻译地址只填写 API 基础地址，密钥请放入专用字段。");
+  const request = transport || Zotero.HTTP.request.bind(Zotero.HTTP);
+  return {
+    id: `${base}|${model}`,
+    label: model,
+    ai: true,
+    async translate(batch, signal) {
+      if (signal.aborted) throw new Error("已暂停");
+      const system =
+        'Translate academic text faithfully into Simplified Chinese. Keep negation, uncertainty, citations, numbers, units, acronyms and RWPROTECTED and RWNUM tokens exactly. Use paragraph context and the glossary. Return only JSON {"translations":[{"id":"unchanged id","text":"Chinese translation"}],"glossary":"English = 中文 terms"}. Return every requested id once, without echoing source text. Extract at most 20 useful terms only when extractGlossary is true. No commentary.';
+      const response = await request("POST", `${base}/chat/completions`, {
+        headers: {
+          "Content-Type": "application/json",
+          Authorization: `Bearer ${key}`,
+        },
+        body: JSON.stringify({
+          model,
+          messages: [
+            { role: "system", content: system },
+            { role: "user", content: JSON.stringify(batch) },
+          ],
+          ...(/deepseek/i.test(base + model)
+            ? {
+                thinking: {
+                  type:
+                    entry?.extraData?.deepseek_thinking_mode === "enabled"
+                      ? "enabled"
+                      : "disabled",
+                },
+              }
+            : {}),
+          temperature: 0.1,
+          max_tokens: Math.min(
+            8192,
+            Math.max(1200, estimateTokens(JSON.stringify(batch)) * 3),
+          ),
+          response_format: { type: "json_object" },
+        }),
+        responseType: "json",
+        logBodyLength: 0,
+        timeout: 90000,
+        requestObserver: (xhr: XMLHttpRequest) => {
+          if (signal.aborted) xhr.abort();
+          else
+            signal.addEventListener("abort", () => xhr.abort(), { once: true });
+        },
+      } as any);
+      const result = response.response,
+        choice = result?.choices?.[0];
+      const u = result?.usage;
+      const usage = u
+        ? {
+            input: Number(u.prompt_tokens) || 0,
+            output: Number(u.completion_tokens) || 0,
+            cached:
+              Number(
+                u.prompt_cache_hit_tokens ||
+                  u.prompt_tokens_details?.cached_tokens,
+              ) || 0,
+          }
+        : undefined;
+      const invalid = (message: string): never => {
+        const error = new Error(message);
+        (error as any).usage = usage;
+        throw error;
+      };
+      if (choice?.finish_reason === "length")
+        invalid("本批译文未完整返回，请重试。");
+      let parsed: any;
+      try {
+        parsed = JSON.parse(
+          String(choice?.message?.content || "")
+            .trim()
+            .replace(/^```(?:json)?\s*/i, "")
+            .replace(/```\s*$/, ""),
+        );
+      } catch {
+        invalid("翻译结果格式不完整，请重试本批内容。");
+      }
+      if (!Array.isArray(parsed?.translations))
+        invalid("翻译服务未返回完整译文。");
+      return {
+        translations: parsed.translations,
+        glossary:
+          batch.extractGlossary && typeof parsed.glossary === "string"
+            ? parsed.glossary
+            : undefined,
+        usage,
+      };
+    },
+  };
+}
+function effectiveTerms(glossary: string, source: string) {
+  return glossary
+    .split("\n")
+    .filter((line) => {
+      const term = line.split(/=|：|:/)[0]?.trim();
+      return term && source.toLowerCase().includes(term.toLowerCase());
+    })
+    .join("\n");
+}
+export function validateTranslatedUnit(
+  source: string,
+  text: unknown,
+): string | null {
+  if (typeof text !== "string" || !text.trim()) return "译文缺失";
+  if (
+    /[A-Za-z]{3,}/.test(source) &&
+    source.length > 30 &&
+    !/[\u3400-\u9fff]/.test(text)
+  )
+    return "译文尚未转换为中文";
+  const numbers = (s: string): string[] =>
+    s.match(/\d+(?:\.\d+)?(?:[eE][+-]?\d+)?/g) || [];
+  const have = numbers(text);
+  for (const value of numbers(source))
+    if (!have.includes(value)) return "译文缺少原文数值或引用编号";
+  return null;
+}
+export function protectReadingUnit(source: string) {
+  const base = protectTranslation(source),
+    values: string[] = [];
+  const text = base.text.replace(
+    /RWPROTECTED\d+TOKEN|(?<![\p{L}\p{N}_])[+−-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*(?:ms|Hz|kHz|MHz|GHz|mm|cm|km|kg|m\/s|N|Nm|rad|deg|%))?|\b[A-Z][A-Z0-9_-]{1,}\b/gu,
+    (value) => {
+      if (/^RWPROTECTED\d+TOKEN$/.test(value)) return value;
+      return `RWNUM${values.push(value) - 1}TOKEN`;
+    },
+  );
+  return {
+    text,
+    restore(value: string) {
+      if (typeof value !== "string") throw new Error("译文缺失");
+      for (let i = 0; i < values.length; i++)
+        if (value.split(`RWNUM${i}TOKEN`).length !== 2)
+          throw new Error("译文改变了数值、单位或缩写");
+      if ((value.match(/RWNUM\d+TOKEN/g) || []).length !== values.length)
+        throw new Error("译文包含未知占位符");
+      return base.restore(
+        value.replace(/RWNUM(\d+)TOKEN/g, (_, i) => values[Number(i)] ?? ""),
+      );
+    },
+  };
+}
+export async function translateArticle(
+  document: ReadingDocument,
+  snapshot: ArticleTranslation,
+  engine: ArticleEngine,
+  options: {
+    signal: AbortSignal;
+    glossary?: string;
+    ids?: string[];
+    force?: boolean;
+    maxTokens?: number;
+    save: (s: ArticleTranslation) => Promise<void>;
+    progress: (s: ArticleTranslation) => void;
+  },
+): Promise<ArticleTranslation> {
+  if (!samePaper(document.paper, snapshot.paper))
+    throw new Error("PDF 已改变，请重新打开。");
+  const marginIDs = new Set(
+    document.blocks.filter(isMarginText).map((b) => b.blockId),
+  );
+  const candidates = (document.units || []).filter(
+    (u) =>
+      u.translatable !== false &&
+      !isMarginText(u) &&
+      !marginIDs.has(u.parentId) &&
+      u.quote.trim() &&
+      (!options.ids || options.ids.includes(u.blockId)),
+  );
+  const glossary = () =>
+    [options.glossary, snapshot.glossary].filter(Boolean).join("\n");
+  const cacheKey = (u: ReadingUnit) =>
+    fingerprint(
+      engine.id +
+        "|zh-CN|" +
+        preparedMathSource(document, u) +
+        "|" +
+        effectiveTerms(glossary(), u.quote),
+    );
+  const pending: ReadingUnit[] = [];
+  const aliases = new Map<string, ReadingUnit[]>(),
+    seen = new Map<string, ReadingUnit>();
+  for (const unit of candidates) {
+    if (
+      !options.force &&
+      snapshot.rows[unit.blockId]?.source === unit.quote &&
+      snapshot.rows[unit.blockId]?.status === "complete"
+    )
+      continue;
+    const cached = !options.force && snapshot.cache[cacheKey(unit)];
+    if (cached) {
+      snapshot.rows[unit.blockId] = {
+        id: unit.blockId,
+        source: unit.quote,
+        text: cached,
+        engine: engine.id,
+        status: "complete",
+      };
+      snapshot.cacheHits++;
+    } else {
+      const key = cacheKey(unit),
+        prior = seen.get(key);
+      if (prior)
+        aliases.set(prior.blockId, [
+          ...(aliases.get(prior.blockId) || []),
+          unit,
+        ]);
+      else {
+        seen.set(key, unit);
+        pending.push(unit);
+      }
+    }
+  }
+  await options.save(snapshot);
+  options.progress(snapshot);
+  // Bootstrap loads this module into a plain script sandbox, not a DOM
+  // window. Obtain the native constructor from Zotero explicitly.
+  const controller = new (
+    Zotero.getMainWindow() as any
+  ).AbortController() as AbortController;
+  const cancel = () => controller.abort();
+  options.signal.addEventListener("abort", cancel, { once: true });
+  if (options.signal.aborted) cancel();
+  const signal = controller.signal;
+  let fatal: unknown;
+  let saving = Promise.resolve();
+  const publish = () => {
+    // Serialise writes from the two workers, including the final pause receipt.
+    saving = saving.then(() => options.save(snapshot));
+    options.progress(snapshot);
+    return saving;
+  };
+  const batches: ReadingUnit[][] = [];
+  let current: ReadingUnit[] = [];
+  let size = 0;
+  for (const unit of pending) {
+    const n = estimateTokens(unit.quote);
+    if (n > 2000) {
+      snapshot.rows[unit.blockId] = {
+        id: unit.blockId,
+        source: unit.quote,
+        text: "",
+        engine: engine.id,
+        status: "failed",
+        error: "本段过长，请使用 MinerU 重新识别图文后重试。",
+      };
+      continue;
+    }
+    if (
+      current.length &&
+      (size + n > 2000 || current.length >= (engine.maxBatchSize || 24))
+    ) {
+      batches.push(current);
+      current = [];
+      size = 0;
+    }
+    current.push(unit);
+    size += n;
+  }
+  if (current.length) batches.push(current);
+  let used = snapshot.usage.input + snapshot.usage.output,
+    reserved = 0,
+    first = true;
+  const process = async (units: ReadingUnit[]) => {
+    let remaining = units;
+    for (let attempt = 0; attempt < 2 && remaining.length; attempt++) {
+      if (signal.aborted) throw new Error("已暂停，已完成的译文已保存。");
+      const protections = new Map(
+        remaining.map((u) => [
+          u.blockId,
+          protectReadingUnit(preparedMathSource(document, u)),
+        ]),
+      );
+      const parentIds = [...new Set(remaining.map((u) => u.parentId))];
+      const batch: BatchInput = {
+        title: document.title,
+        glossary: glossary(),
+        extractGlossary: engine.ai && first && !snapshot.glossary,
+        units: remaining.map((u) => ({
+          id: u.blockId,
+          text: protections.get(u.blockId)!.text,
+        })),
+        paragraphs: parentIds.map((id) => ({
+          ids: remaining.filter((u) => u.parentId === id).map((u) => u.blockId),
+          context: (document.units || [])
+            .filter((u) => u.parentId === id)
+            .map(
+              (u) =>
+                protections.get(u.blockId)?.text ||
+                preparedMathSource(document, u),
+            )
+            .join(" "),
+        })),
+      };
+      // Full paragraphs are already in the units on the first attempt; omit duplicate context.
+      for (const paragraph of batch.paragraphs)
+        if (
+          paragraph.ids.length ===
+          (document.units || []).filter(
+            (u) =>
+              u.parentId ===
+              remaining.find((u) => paragraph.ids.includes(u.blockId))
+                ?.parentId,
+          ).length
+        )
+          paragraph.context = "";
+      // A failed sentence needs a little neighbouring context, never its entire
+      // (possibly multi-page) paragraph. Source units are never truncated.
+      let contextBudget = Math.max(
+        0,
+        2000 - remaining.reduce((sum, u) => sum + estimateTokens(u.quote), 0),
+      );
+      for (const paragraph of batch.paragraphs) {
+        if (estimateTokens(paragraph.context) > contextBudget) {
+          const parentUnits = (document.units || []).filter(
+            (u) =>
+              u.parentId ===
+              remaining.find((u) => paragraph.ids.includes(u.blockId))
+                ?.parentId,
+          );
+          const index = parentUnits.findIndex((u) =>
+            paragraph.ids.includes(u.blockId),
+          );
+          paragraph.context = parentUnits
+            .slice(Math.max(0, index - 1), index + 2)
+            .map(
+              (u) =>
+                protections.get(u.blockId)?.text ||
+                preparedMathSource(document, u),
+            )
+            .join(" ");
+          if (estimateTokens(paragraph.context) > contextBudget)
+            paragraph.context = "";
+        }
+        contextBudget -= estimateTokens(paragraph.context);
+      }
+      const estimate = estimateTokens(JSON.stringify(batch)) * 4;
+      if (
+        engine.ai &&
+        options.maxTokens &&
+        used + reserved + estimate > options.maxTokens
+      )
+        throw new Error("已达到本篇用量上限，调整上限后可继续。");
+      reserved += estimate;
+      first = false;
+      let output: BatchOutput | undefined,
+        error = "";
+      let reportedUsage: TranslationUsage | undefined;
+      try {
+        snapshot.requests = (snapshot.requests || 0) + 1;
+        if (engine.ai) snapshot.aiRequests = (snapshot.aiRequests || 0) + 1;
+        output = await engine.translate(batch, signal);
+      } catch (e) {
+        error = String(e instanceof Error ? e.message : e);
+        reportedUsage = (e as any)?.usage;
+      } finally {
+        reserved -= estimate;
+      }
+      const usage =
+        output?.usage ||
+        reportedUsage ||
+        (!engine.ai
+          ? { input: 0, output: 0, cached: 0 }
+          : {
+              input: estimateTokens(JSON.stringify(batch)),
+              output: estimateTokens(JSON.stringify(output || "")),
+              cached: 0,
+              estimated: true,
+            });
+      used += usage.input + usage.output;
+      snapshot.usage.input += usage.input;
+      snapshot.usage.output += usage.output;
+      snapshot.usage.cached += usage.cached;
+      if (usage.estimated) snapshot.usage.estimated = true;
+      if (signal.aborted) {
+        await publish();
+        throw new Error("已暂停，已完成的译文已保存。");
+      }
+      if (output?.glossary && batch.extractGlossary)
+        snapshot.glossary = output.glossary.slice(0, 4000);
+      const rows = output?.translations || [],
+        counts = new Map<string, number>();
+      if (
+        rows.some((row) => !remaining.some((unit) => unit.blockId === row.id))
+      )
+        error = "译文包含未知的句组编号";
+      for (const r of rows) counts.set(r.id, (counts.get(r.id) || 0) + 1);
+      const failed: ReadingUnit[] = [];
+      for (const unit of remaining) {
+        const row = rows.find((r) => r.id === unit.blockId);
+        let text = "",
+          reason = error;
+        try {
+          if (error) throw new Error(error);
+          if (!row || counts.get(unit.blockId) !== 1)
+            throw new Error("缺少或重复的句组编号");
+          text = protections.get(unit.blockId)!.restore(row.text);
+          reason =
+            validateTranslatedUnit(preparedMathSource(document, unit), text) ||
+            "";
+        } catch (e) {
+          reason = String(e instanceof Error ? e.message : e);
+        }
+        if (reason) {
+          snapshot.rows[unit.blockId] = {
+            id: unit.blockId,
+            source: unit.quote,
+            text: "",
+            engine: engine.id,
+            status: "failed",
+            error: reason,
+          };
+          failed.push(unit);
+          for (const alias of aliases.get(unit.blockId) || [])
+            snapshot.rows[alias.blockId] = {
+              ...snapshot.rows[unit.blockId],
+              id: alias.blockId,
+              source: alias.quote,
+            };
+        } else {
+          snapshot.rows[unit.blockId] = {
+            id: unit.blockId,
+            source: unit.quote,
+            text,
+            engine: engine.id,
+            status: "complete",
+          };
+          snapshot.cache[cacheKey(unit)] = text;
+          for (const alias of aliases.get(unit.blockId) || []) {
+            snapshot.rows[alias.blockId] = {
+              id: alias.blockId,
+              source: alias.quote,
+              text,
+              engine: engine.id,
+              status: "complete",
+            };
+            snapshot.cacheHits++;
+          }
+        }
+        await publish();
+      }
+      remaining = failed;
+      if (remaining.length && attempt === 0)
+        snapshot.retries += remaining.length;
+    }
+  };
+  try {
+    if (batches.length) await process(batches.shift()!); // Publish glossary before parallel batches.
+    let cursor = 0;
+    const workers = Array.from(
+      { length: Math.min(2, batches.length) },
+      async () => {
+        try {
+          while (cursor < batches.length && !signal.aborted)
+            await process(batches[cursor++]);
+        } catch (error) {
+          fatal ||= error;
+          controller.abort();
+          throw error;
+        }
+      },
+    );
+    await Promise.allSettled(workers);
+    if (fatal) throw fatal;
+    if (signal.aborted) throw new Error("已暂停，已完成的译文已保存。");
+  } finally {
+    options.signal.removeEventListener("abort", cancel);
+    await publish();
+  }
+  return snapshot;
+}
+
+export interface BilingualSidecar {
+  schema: 1;
+  paper: PaperRef;
+  glossary: string;
+  units: Array<{
+    id: string;
+    source: string;
+    contentHash: string;
+    text: string;
+    engine: string;
+  }>;
+}
+
+/** Export completed unit translations with content hashes for portable reuse. */
+export function exportBilingualSidecar(
+  document: ReadingDocument,
+  snapshot: ArticleTranslation,
+): BilingualSidecar {
+  const units = (document.units || []).flatMap((unit) => {
+    const row = snapshot.rows[unit.blockId];
+    if (row?.status !== "complete" || !row.text) return [];
+    return [
+      {
+        id: unit.blockId,
+        source: unit.quote,
+        contentHash: unit.contentHash || fingerprint(unit.quote),
+        text: row.text,
+        engine: row.engine,
+      },
+    ];
+  });
+  return {
+    schema: 1,
+    paper: document.paper,
+    glossary: snapshot.glossary || "",
+    units,
+  };
+}
+
+/** Import cached unit translations by unit ID or matching contentHash without re-translating. */
+export function importBilingualSidecar(
+  document: ReadingDocument,
+  snapshot: ArticleTranslation,
+  sidecar: BilingualSidecar,
+): number {
+  if (!sidecar || sidecar.schema !== 1 || !Array.isArray(sidecar.units))
+    return 0;
+  const byId = new Map(sidecar.units.map((u) => [u.id, u]));
+  const byHash = new Map(sidecar.units.map((u) => [u.contentHash, u]));
+  let imported = 0;
+  for (const unit of document.units || []) {
+    if (snapshot.rows[unit.blockId]?.status === "complete") continue;
+    const match =
+      byId.get(unit.blockId) ||
+      byHash.get(unit.contentHash || fingerprint(unit.quote));
+    if (!match?.text) continue;
+    snapshot.rows[unit.blockId] = {
+      id: unit.blockId,
+      source: unit.quote,
+      text: match.text,
+      engine: match.engine || "imported-sidecar",
+      status: "complete",
+    };
+    imported++;
+  }
+  if (sidecar.glossary && !snapshot.glossary)
+    snapshot.glossary = sidecar.glossary;
+  return imported;
+}

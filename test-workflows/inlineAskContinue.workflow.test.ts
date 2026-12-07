@@ -55,7 +55,7 @@ const SAVED_PREF_KEYS = [
 const SELECTED_TEXT = "INLINE_ASK_CONTINUE_PASSAGE";
 const SECOND_SELECTED_TEXT = "INLINE_ASK_CONTINUE_SECOND";
 const EXPLAIN_PROMPT =
-  "Explain this passage in plain language, using the context of the paper.";
+  "请结合论文上下文，用中文解释这段文字的含义与关键概念。公式、符号和专业术语保留原样。";
 
 function getWorkflowTestApi(): WorkflowTestApi {
   const api = (Zotero as any).LLMForZotero?.api?.workflowTest;
@@ -287,7 +287,7 @@ describe("workflow: Inline Ask continue in sidebar", function () {
     // Titled by the first question, by the panel's own title rule.
     assert.match(
       shown.catalog!.title,
-      /^Explain this passage in plain language, using the context of/,
+      /^请结合论文上下文，用中文解释/,
       message,
     );
     assert.equal(shown.catalog!.userTurnCount, 2, message);
@@ -316,7 +316,7 @@ describe("workflow: Inline Ask continue in sidebar", function () {
     assert.isOk(row, JSON.stringify(rows));
     assert.isFalse(Boolean(row!.isDraft), JSON.stringify(row));
     // The row shows the catalog title, shortened to fit the row.
-    assert.match(row!.title, /^Explain this passage/, JSON.stringify(row));
+    assert.match(row!.title, /^请结合论文上下文/, JSON.stringify(row));
     await api.clickPanelHistoryRow(panel.panelId, seededKey);
     const reopened = await api.readPanelChatMessages(panel.panelId);
     assert.equal(reopened.conversationKey, seededKey);
@@ -396,7 +396,7 @@ describe("workflow: Inline Ask continue in sidebar", function () {
     const kept = api.readReaderInlineAsk();
     assert.equal(kept.phase, "answered", JSON.stringify(kept));
     assert.deepEqual(kept.questions, [
-      "Explain",
+      "解释",
       "continue-busy follow-up question",
     ]);
     assert.lengthOf(kept.answers, 2);
@@ -588,7 +588,7 @@ describe("workflow: Inline Ask continue in sidebar", function () {
     // Claude's history and its empty-session clean-up treat a chat with
     // user turns or a title as a real chat, never as an empty draft.
     assert.equal(shown.catalog?.userTurnCount, 2, message);
-    assert.match(shown.catalog?.title || "", /^Explain this passage/, message);
+    assert.match(shown.catalog?.title || "", /^请结合论文上下文/, message);
 
     // The fresh Claude session gets the passage and turns from the chip.
     const chips = shown.composerSelectedTexts.filter(
@@ -619,7 +619,7 @@ describe("workflow: Inline Ask continue in sidebar", function () {
     const row = rows.find((entry) => entry.conversationKey === seededKey);
     assert.isOk(row, JSON.stringify(rows));
     assert.isFalse(Boolean(row!.isDraft), JSON.stringify(row));
-    assert.match(row!.title, /^Explain this passage/, JSON.stringify(row));
+    assert.match(row!.title, /^请结合论文上下文/, JSON.stringify(row));
     await api.clickPanelHistoryRow(panel.panelId, seededKey);
     const reopened = await api.readPanelChatMessages(panel.panelId);
     assert.equal(reopened.conversationKey, seededKey);
