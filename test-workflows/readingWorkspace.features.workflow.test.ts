@@ -237,4 +237,88 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
       "clicking 取消标注 should remove Zotero native annotation",
     );
   });
+
+  it("ignores zero-character next-paragraph boundary leaks during paragraph-end drag selection", async function () {
+    await workspace.translateArticleJob(undefined, false, false, {
+      id: "features-boundary-fixture",
+      label: "fixture",
+      ai: true,
+      async translate(batch: any) {
+        return {
+          translations: batch.units.map((u: any) => ({
+            id: u.id,
+            text: `中文译文：${u.text}`,
+          })),
+        };
+      },
+    });
+    const doc = workspace.shell.ownerDocument;
+    const win = doc.defaultView!;
+    const mappedIds = new Set(
+      (workspace.document.units || [])
+        .filter((u: any) => u.sourceSpans?.length && u.locations?.length)
+        .map((u: any) => u.blockId),
+    );
+    const unitEls = (
+      [
+        ...workspace.articleView.article.querySelectorAll("[data-unit-id]"),
+      ] as HTMLElement[]
+    ).filter(
+      (el) =>
+        el.dataset.unitId &&
+        mappedIds.has(el.dataset.unitId) &&
+        Boolean(doc.createTreeWalker(el, 4).nextNode()?.textContent?.trim()),
+    );
+    assert.isAtLeast(unitEls.length, 2, "expected at least two rendered units");
+    const firstEl = unitEls[0];
+    const nextEl = unitEls[1];
+    const walker = doc.createTreeWalker(firstEl, 4);
+    const firstText = walker.nextNode();
+    assert.isOk(firstText, "expected text node in first unit");
+
+    const range = doc.createRange();
+    range.setStart(firstText, 0);
+    // Simulate a mouse drag that ends right on the boundary start of the next unit.
+    range.setEnd(nextEl, 0);
+    win.getSelection().removeAllRanges();
+    win.getSelection().addRange(range);
+    (workspace.articleView as any).captureSelection();
+
+    const deadline = Date.now() + 8000;
+    while (
+      (!doc.querySelector(".rw-selection-menu") ||
+        !workspace.adapter.hasNativeSelection) &&
+      Date.now() < deadline
+    ) {
+      await Zotero.Promise.delay(30);
+    }
+
+    assert.deepEqual(workspace.selectedUnitIDs, [firstEl.dataset.unitId]);
+    assert.isOk(
+      doc.querySelector(".rw-selection-menu"),
+      "selection menu should appear",
+    );
+    assert.isTrue(
+      workspace.adapter.hasNativeSelection,
+      "paragraph-end drag should verify source selection without error",
+    );
+    const statusText =
+      doc.querySelector(".rw-selection-menu .rw-annotation-status")
+        ?.textContent || "";
+    assert.notInclude(statusText, "请在原文确认选区后标注");
+
+    const yellowBtn = doc.querySelector(
+      '.rw-selection-menu [data-annotation-color="#ffd400"]',
+    ) as HTMLButtonElement | null;
+    assert.isOk(yellowBtn);
+    yellowBtn!.click();
+
+    const saveDeadline = Date.now() + 8000;
+    while (pdf.getAnnotations().length === 0 && Date.now() < saveDeadline) {
+      await Zotero.Promise.delay(30);
+    }
+    assert.equal(pdf.getAnnotations().length, 1);
+    for (const a of pdf.getAnnotations()) await Zotero.Items.erase(a.id);
+    workspace.clearSelection();
+  });
 });

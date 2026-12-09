@@ -1,3 +1,26 @@
+# 段尾原文映射修复与选区边界对齐发布（3.9.23-reading.22）
+
+已完成 **3.9.23-reading.22** 问题修复、真实论文复测、全量回归与 XPI 打包审计（`releases/zotero-reading-workspace-3.9.23-reading.22.xpi`，因当前 Zotero 正在运行未直接覆盖正式配置）。
+
+## 根因与修复
+
+- **SDT 与 PDF.js 横向字宽漂移裁剪导致段尾/句末失配**（[nativeSelection.ts](src/readingWorkspace/nativeSelection.ts)）：
+  - 在真实双栏论文（`Poke and Strike...pdf`，`GUGVI734`）前 3 页实测发现，Zotero SDT 解码行尾坐标 `bbox[2]` 常比 PDF.js `view._pdfPages` 字符矩形窄 `2pt–13pt`，且有时左边缘略向左渗入前一句末尾句号 `.`，或未忽略行末连字符 `-`。导致原精确中心点匹配下 `18` 个段尾句有 `8` 个失败（`44%`）、全句有 `22/69` 失败并提示「这段无法可靠对应原文，请在原文确认选区后标注」。
+  - 保留原有严格精确快速通道与跨栏空洞拒绝策略；当精确通道因上述横向偏移/截断/句首渗入未通过时，新增 `alignWindowRanges` 局部窗口容差（按行高自适应纵向/横向 `12–18pt` 搜索窗口 + `char.inlineRect` 块轴中心对齐 + `>=50%` 精确字符锚点约束 + 无空洞校对 + 精确文本起止修剪）及行末软/硬连字符兼容（`withoutLineBreakHyphens`），实现精确字符偏移映射与起止裁剪。
+- **译文段尾 DOM 拖选零字符跨句泄漏修复**（[translationPane.ts](src/readingWorkspace/translationPane.ts)）：
+  - `setDocument()` 仅在同段相邻句之间插入空格节点（段末最后一句后不再追加冗余尾空格）；
+  - 新增 `rangeSelectsElement()` 裁剪交集并校验非空文本，避免拖选至段尾或下一句/下一段起点 `offset 0` 时把下一段首句错误并入选中范围。
+
+## 验证结果
+
+- **真实 PDF 复测（`GUGVI734` 前 3 页）**：段尾句原生选区映射失败从 **`8/18`** 降至 **`0/18`**（中段句从 `14/51` 降至 `3/51`）。
+- **静态检查与风格**：Prettier、ESLint、`npm run typecheck`、`npm run check:architecture`（0 违规，保留 38 项历史迁移记录与 9 条 type-only 警告）、`npm run check:cycles` 全通过。
+- **单元测试**：`npm run test:reading` 全部 9 个 `test-node/*.test.ts` 文件 **127/127 通过**（`annotationObserver` 9、`annotationProjection` 11、`documentQuality` 14、`featureFlags` 3、`linkedAnnotation` 18、`nativeInlineMath` 13、`nativeSelection` 15、`readingFeatures` 6、`readingWorkspace` 38，0 失败）；`python3 test-node/test_word_export.py` **7/7 通过**。
+- **隔离 Zotero 10 全量原生回归**：`node scripts/reading-command.mjs native test-workflows/readingWorkspace.features.workflow.test.ts test-workflows/readingWorkspace.annotation.workflow.test.ts test-workflows/readingWorkspace.interaction.workflow.test.ts` 运行全部 4 个工作流文件（`annotation` 17、`features` 4、`interaction` 16、`workflow` 17），**54/54 通过（0 失败 0 跳过）**。
+- **打包产物**：`releases/zotero-reading-workspace-3.9.23-reading.22.xpi`（`5241834 bytes`，`150 entries`，SHA-256 `e50272e0a7bab7cf6946e6aa1b2d66fd4e886ead257882f750de6d4cea29a807`）。
+
+---
+
 # UI 交互精修、译文一键取消标注与全量回归发布（3.9.23-reading.21）
 
 已完成 **3.9.23-reading.21** 交互优化、全量测试与 XPI 打包审计（`releases/zotero-reading-workspace-3.9.23-reading.21.xpi`，未未经确认覆写正式 `/home/dyz/Data/Zotero`）。

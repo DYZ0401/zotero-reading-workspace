@@ -647,15 +647,25 @@ export class TranslationPane {
         this.outline.append(a);
         this.headings.set(block.blockId, a);
       }
-      if (!block.media)
-        for (const id of block.unitIds || []) {
-          const unit = document.units?.find((u) => u.blockId === id);
-          if (!unit) continue;
+      if (!block.media) {
+        const blockUnits = (block.unitIds || [])
+          .map((id) => ({
+            id,
+            unit: document.units?.find((u) => u.blockId === id),
+          }))
+          .filter(
+            (
+              entry,
+            ): entry is { id: string; unit: NonNullable<typeof entry.unit> } =>
+              Boolean(entry.unit),
+          );
+        for (const [idx, { id, unit }] of blockUnits.entries()) {
           const span = d.createElementNS(NS, "span") as HTMLElement;
           span.dataset.unitId = id;
           span.className = "rw-reading-unit";
           this.units.set(id, span);
-          text.append(span, d.createTextNode(" "));
+          text.append(span);
+          if (idx < blockUnits.length - 1) text.append(d.createTextNode(" "));
           const row = snapshot.rows[id];
           this.updateUnit(
             id,
@@ -666,6 +676,7 @@ export class TranslationPane {
                 : "",
           );
         }
+      }
       if (!block.media && !(block.unitIds || []).length) {
         const style = document.typography?.units[`@block:${block.blockId}`];
         applyUnitTypography(text, style);
@@ -1354,6 +1365,17 @@ export class TranslationPane {
       this.scroller.getBoundingClientRect().top -
       16;
   }
+  private rangeSelectsElement(range: Range, el: HTMLElement): boolean {
+    if (range.collapsed || !range.intersectsNode(el)) return false;
+    const clipped = el.ownerDocument.createRange();
+    clipped.selectNodeContents(el);
+    // Use DOM constants numerically (START_TO_START = 0, END_TO_END = 2) for Chrome sandbox safety.
+    if (clipped.compareBoundaryPoints(0, range) < 0)
+      clipped.setStart(range.startContainer, range.startOffset);
+    if (clipped.compareBoundaryPoints(2, range) > 0)
+      clipped.setEnd(range.endContainer, range.endOffset);
+    return !clipped.collapsed && Boolean(clipped.toString().trim());
+  }
   private captureSelection() {
     const selection = this.host.ownerDocument.defaultView?.getSelection();
     if (!selection || !this.ownsSelection()) return;
@@ -1371,7 +1393,8 @@ export class TranslationPane {
     const ids = [...this.units]
       .filter(([_id, el]) => {
         for (let i = 0; i < selection.rangeCount; i++)
-          if (selection.getRangeAt(i).intersectsNode(el)) return true;
+          if (this.rangeSelectsElement(selection.getRangeAt(i), el))
+            return true;
         return false;
       })
       .map(([id]) => id);

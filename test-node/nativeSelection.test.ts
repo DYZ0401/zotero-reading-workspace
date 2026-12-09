@@ -270,3 +270,68 @@ test("requires local unrotated script geometry and never joins a cluster across 
     null,
   );
 });
+
+test("recovers trailing glyphs clipped past SDT right-edge bboxes without bridging holes", () => {
+  const line1 = page("First line stops", 700);
+  const line2 = page("at end [12].", 685);
+  const chars = [...line1.chars, ...line2.chars];
+  // Clip 12pt off line 1 right edge ('ps') and 8pt off line 2 right edge ('.').
+  const result = nativeRangesForAnchor(
+    anchor("First line stops at end [12].", [
+      [0, [50, 700, 134, 712]],
+      [0, [50, 685, 114, 697]],
+    ]),
+    { 0: { viewBox: [0, 0, 612, 792], chars } },
+  );
+  assert.ok(result, "clipped line-end punctuation and hole should recover");
+  assert.equal(result[0].text, "First line stops at end [12].");
+  assert.equal(result[0].anchorOffset, 0);
+  assert.equal(result[0].headOffset, chars.length);
+
+  // Adjacent gutter / unrelated column gap > 18pt must still be rejected.
+  const gapped = nativeRangesForAnchor(
+    anchor("one two", [
+      [0, [50, 700, 68, 712]],
+      [0, [110, 700, 128, 712]],
+    ]),
+    { 0: page("one WRONG two") },
+  );
+  assert.equal(gapped, null);
+});
+
+test("trims start-edge bleed from an adjacent preceding sentence", () => {
+  const data = page("Prior end. Next sentence starts here.");
+  // Box starts slightly left over the preceding period '.'
+  const result = nativeRangesForAnchor(
+    anchor("Next sentence starts here.", [[0, [104, 700, 272, 712]]]),
+    { 0: data },
+  );
+  assert.ok(result);
+  assert.equal(result[0].text, "Next sentence starts here.");
+  assert.equal(result[0].anchorOffset, 11);
+  assert.equal(result[0].headOffset, 37);
+});
+
+test("matches un-ignored line-break hyphens against dehyphenated SDT quotes", () => {
+  const l1 = page("explora-", 700);
+  const l2 = page("tion.", 685);
+  const chars = [...l1.chars, ...l2.chars];
+  const result = nativeRangesForAnchor(
+    anchor("exploration.", [
+      [0, [50, 700, 98, 712]],
+      [0, [50, 685, 80, 697]],
+    ]),
+    { 0: { viewBox: [0, 0, 612, 792], chars } },
+  );
+  assert.ok(result);
+  assert.equal(result[0].anchorOffset, 0);
+  assert.equal(result[0].headOffset, chars.length);
+
+  // Mid-line hyphen (not lineBreakAfter) must still be rejected as mismatch.
+  const mid = page("x-1");
+  mid.chars[1].lineBreakAfter = false;
+  assert.equal(
+    nativeRangesForAnchor(anchor("x1", [[0, [50, 700, 68, 712]]]), { 0: mid }),
+    null,
+  );
+});

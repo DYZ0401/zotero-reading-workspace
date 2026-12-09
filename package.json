@@ -1,7 +1,7 @@
 {
   "name": "llm-for-zotero",
   "type": "module",
-  "version": "3.9.23-reading.21",
+  "version": "3.9.23-reading.22",
   "description": "原生 PDF 与图文译文对照、低成本 AI 翻译、内嵌 Codex 及研究笔记",
   "config": {
     "addonName": "论文阅读工作区",
