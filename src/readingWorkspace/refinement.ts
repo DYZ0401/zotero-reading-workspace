@@ -6,6 +6,9 @@ import {
 } from "../utils/codexAppServerProcess";
 import { resolveSharedCodexAppServerPath } from "../codexAppServer/binaryPath";
 import { getCodexRuntimeModelPref } from "../codexAppServer/prefs";
+import { getAntigravityRuntimeModelPref } from "../antigravity/prefs";
+import { runAntigravityIsolatedTask } from "./antigravityTask";
+import { getReadingAgentSystem } from "./featureFlags";
 import { getSetting } from "./providers";
 import type {
   ArticleEngine,
@@ -13,10 +16,44 @@ import type {
   BatchOutput,
 } from "./readingTranslation";
 
+const REFINEMENT_SYSTEM_PROMPT =
+  "Translate the supplied academic units faithfully into Chinese. Keep all ids, numbers, units, citations and protected tokens unchanged. Return only JSON {translations:[{id,text}]}. Use no tools, files or web search. No commentary or source echo.";
+
+function parseRefinementTranslations(text: string): BatchOutput {
+  const parsed = JSON.parse(
+    text
+      .trim()
+      .replace(/^```(?:json)?\s*/i, "")
+      .replace(/```\s*$/, ""),
+  );
+  if (!Array.isArray(parsed.translations))
+    throw new Error("精译未返回完整句组，请重试。");
+  return { translations: parsed.translations };
+}
+
 /** Ephemeral App Server turn: no paper-chat history or reading-note workflow. */
 export function codexRefinementEngine(
   complete?: (batch: BatchInput, signal: AbortSignal) => Promise<BatchOutput>,
 ): ArticleEngine {
+  const system = getReadingAgentSystem();
+  if (system === "antigravity") {
+    return {
+      id: `antigravity-refine:${getAntigravityRuntimeModelPref() || "default"}`,
+      label: "Antigravity 精译",
+      ai: true,
+      translate:
+        complete ||
+        (async (batch, signal) => {
+          const res = await runAntigravityIsolatedTask({
+            timeoutMs: 180000,
+            signal,
+            systemPrompt: REFINEMENT_SYSTEM_PROMPT,
+            prompt: JSON.stringify(batch),
+          });
+          return parseRefinementTranslations(res.text);
+        }),
+    };
+  }
   return {
     id: `codex-refine:${getCodexRuntimeModelPref() || "default"}`,
     label: "Codex 精译",
@@ -38,8 +75,7 @@ export function codexRefinementEngine(
               cwd: getSetting("agentProjectRoot", getSetting("vaultRoot")),
               approvalPolicy: "never",
               sandbox: "read-only",
-              developerInstructions:
-                "Translate the supplied academic units faithfully into Chinese. Keep all ids, numbers, units, citations and protected tokens unchanged. Return only JSON {translations:[{id,text}]}. Use no tools, files or web search. No commentary or source echo.",
+              developerInstructions: REFINEMENT_SYSTEM_PROMPT,
               config: {
                 project_doc_max_bytes: 0,
                 model_reasoning_effort: "low",
@@ -63,15 +99,7 @@ export function codexRefinementEngine(
                   }),
                 ),
             });
-            const parsed = JSON.parse(
-              text
-                .trim()
-                .replace(/^```(?:json)?\s*/i, "")
-                .replace(/```\s*$/, ""),
-            );
-            if (!Array.isArray(parsed.translations))
-              throw new Error("精译未返回完整句组，请重试。");
-            return { translations: parsed.translations };
+            return parseRefinementTranslations(text);
           },
         )),
   };

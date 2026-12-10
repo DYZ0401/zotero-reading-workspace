@@ -4,6 +4,24 @@ import {
   getCodexRuntimeModelPref,
   setCodexRuntimeModelPref,
 } from "../codexAppServer/prefs";
+import {
+  getAntigravityBinaryPathPref,
+  getAntigravityRuntimeModelPref,
+  getAntigravityThoughtLevelPref,
+  setAntigravityBinaryPathPref,
+  setAntigravityRuntimeModelPref,
+  setAntigravityThoughtLevelPref,
+} from "../antigravity/prefs";
+import {
+  loadAntigravityPickerModelCatalog,
+  prepareAgyPickerLaunchOptions,
+} from "../antigravity/runtime";
+import { getOrStartAgyClient } from "../antigravity/agyProcess";
+import {
+  getClaudeRuntimeModelPref,
+  setClaudeRuntimeModelPref,
+} from "../claudeCode/prefs";
+import { formatReadingAgentError } from "./agentBridge";
 import { getIOUtils } from "../utils/geckoFs";
 import { isAbsoluteLocalPath } from "../utils/localPath";
 import { openPluginPreferencesTab } from "../utils/preferencesStartTab";
@@ -99,6 +117,17 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
   form.append(flagsBox);
 
   // 2. AI Agent Runtime & Defaults
+  const readModelFor = (system: ReadingAgentSystem): string => {
+    if (system === "antigravity") return getAntigravityRuntimeModelPref();
+    if (system === "claude") return getClaudeRuntimeModelPref();
+    return getCodexRuntimeModelPref();
+  };
+  const writeModelFor = (system: ReadingAgentSystem, value: string): void => {
+    if (system === "antigravity") setAntigravityRuntimeModelPref(value);
+    else if (system === "claude") setClaudeRuntimeModelPref(value);
+    else setCodexRuntimeModelPref(value);
+  };
+
   const ai = html(doc, "section", undefined, "rw-form rw-ai-defaults");
   ai.append(html(doc, "h3", "AI 问答默认设置"));
   const runtimeLabel = html(doc, "label", "工作区 Agent 运行时");
@@ -113,11 +142,6 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
     runtimeSelect.append(opt);
   }
   runtimeSelect.value = getReadingAgentSystem();
-  runtimeSelect.addEventListener("change", () => {
-    const next = runtimeSelect.value as ReadingAgentSystem;
-    setReadingAgentSystem(next);
-    void ctx.switchAgentSystem(next);
-  });
   runtimeLabel.append(runtimeSelect);
 
   const projectLabel = html(doc, "label", "默认项目目录（Agent 工作目录）");
@@ -130,7 +154,7 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
   const modelLabel = html(doc, "label", "默认问答模型");
   const model = html(doc, "input");
   model.id = "rw-agent-model";
-  model.value = getCodexRuntimeModelPref();
+  model.value = readModelFor(runtimeSelect.value as ReadingAgentSystem);
   model.placeholder = "留空使用已登录 Agent 的默认模型";
   const choicesID = `rw-agent-model-options-${attachment.libraryID}-${attachment.key}`;
   model.setAttribute("list", choicesID);
@@ -138,17 +162,98 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
   choices.id = choicesID;
   modelLabel.append(model);
 
-  ai.append(
-    runtimeLabel,
-    projectLabel,
-    modelLabel,
-    choices,
+  const antigravityBox = html(doc, "div", undefined, "rw-antigravity-config");
+  const agyPathLabel = html(
+    doc,
+    "label",
+    "Antigravity CLI（agy）路径（留空自动探测）",
+  );
+  const agyPathInput = html(doc, "input");
+  agyPathInput.id = "rw-antigravity-path";
+  agyPathInput.value = getAntigravityBinaryPathPref();
+  agyPathInput.placeholder = "~/.local/bin/agy";
+  agyPathInput.autocomplete = "off";
+  agyPathLabel.append(agyPathInput);
+
+  const thoughtLabel = html(doc, "label", "Antigravity 思考强度");
+  const thoughtSelect = html(doc, "select") as HTMLSelectElement;
+  thoughtSelect.id = "rw-antigravity-thought";
+  for (const [value, label] of [
+    ["", "默认（跟随 agy 设置）"],
+    ["low", "低（Low，快速响应）"],
+    ["medium", "中（Medium）"],
+    ["high", "高（High）"],
+  ] as const) {
+    const opt = html(doc, "option", label);
+    opt.value = value;
+    thoughtSelect.append(opt);
+  }
+  thoughtSelect.value = getAntigravityThoughtLevelPref();
+  thoughtLabel.append(thoughtSelect);
+  antigravityBox.append(
+    agyPathLabel,
+    thoughtLabel,
     html(
       doc,
       "p",
-      "默认项目和模型从下一轮问答起生效；后台生成精读草稿、术语表、矩阵和核验会在独立临时任务中运行，不污染当前对话记录。",
+      "Antigravity ACP 需要独立的命令行工具 agy（桌面版 Antigravity 不含 agy CLI；Linux 可在终端运行 curl -fsSL https://antigravity.google/cli/install.sh | bash 安装）。",
     ),
+  );
+  const syncRuntimeUi = () => {
+    antigravityBox.style.display =
+      runtimeSelect.value === "antigravity" ? "" : "none";
+  };
+  syncRuntimeUi();
+
+  runtimeSelect.addEventListener("change", () => {
+    const next = runtimeSelect.value as ReadingAgentSystem;
+    setReadingAgentSystem(next);
+    model.value = readModelFor(next);
+    choices.replaceChildren();
+    syncRuntimeUi();
+    void ctx
+      .switchAgentSystem(next)
+      .catch((err) =>
+        ctx.say(formatReadingAgentError(err, next).message, true),
+      );
+  });
+
+  const aiActions = html(doc, "div", undefined, "rw-actions");
+  aiActions.append(
     ctx.button("读取可用模型", async () => {
+      const sys = runtimeSelect.value as ReadingAgentSystem;
+      if (sys === "antigravity") {
+        setAntigravityBinaryPathPref(agyPathInput.value.trim());
+        ctx.say("正在读取本机 Antigravity (agy) 的模型列表…");
+        try {
+          const catalog = await loadAntigravityPickerModelCatalog(true);
+          if (!model.isConnected || ctx.closed()) return;
+          choices.replaceChildren(
+            ...catalog.models.map((entry) => {
+              const option = html(
+                doc,
+                "option",
+                entry.name +
+                  (entry.id === catalog.defaultModel
+                    ? "（Antigravity 默认）"
+                    : ""),
+              );
+              option.value = entry.id;
+              return option;
+            }),
+          );
+          ctx.say(
+            `已读取 ${catalog.models.length} 个 Antigravity 可用模型，可在默认问答模型中选择。`,
+          );
+        } catch (error) {
+          throw formatReadingAgentError(error, "antigravity");
+        }
+        return;
+      }
+      if (sys === "claude") {
+        ctx.say("Claude Code 可留空使用默认模型，或直接输入模型 ID。");
+        return;
+      }
       ctx.say("正在读取本机 Codex 的模型列表…");
       const catalog = await loadCodexAppServerModelCatalog({});
       if (!model.isConnected || ctx.closed()) return;
@@ -167,7 +272,44 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
         `已读取 ${catalog.models.length} 个可用模型，可在默认问答模型中选择。`,
       );
     }),
+    ctx.button("测试 Agent 连接", async () => {
+      const sys = runtimeSelect.value as ReadingAgentSystem;
+      if (sys === "antigravity") {
+        const agyPath = agyPathInput.value.trim();
+        if (agyPath) {
+          if (!isAbsoluteLocalPath(agyPath))
+            throw new Error("Antigravity CLI (agy) 路径请填写完整绝对路径。");
+          const stat = await getIOUtils()?.stat?.(agyPath);
+          if (!stat || stat.type === "directory")
+            throw new Error("指定的 agy 可执行文件不存在。");
+        }
+        setAntigravityBinaryPathPref(agyPath);
+        ctx.say("正在测试 Antigravity (agy acp) 连接…");
+        try {
+          const launch = await prepareAgyPickerLaunchOptions();
+          const client = await getOrStartAgyClient(launch);
+          const version = client.getInitializeResult().agentInfo?.version;
+          const catalog = await loadAntigravityPickerModelCatalog(true);
+          ctx.say(
+            `Antigravity 已连接并已登录（agy ${version || "unknown"}，${catalog.models.length} 个可用模型）。`,
+          );
+        } catch (error) {
+          throw formatReadingAgentError(error, "antigravity");
+        }
+        return;
+      }
+      if (sys === "claude") {
+        ctx.say(
+          "Claude Code 运行时与路径可在 Zotero 首选项 -> LLM for Zotero 中测试与配置。",
+        );
+        return;
+      }
+      ctx.say("正在测试 Codex App Server 连接…");
+      const catalog = await loadCodexAppServerModelCatalog({});
+      ctx.say(`Codex 已连接（${catalog.models.length} 个可用模型）。`);
+    }),
     ctx.button("保存问答默认设置", async () => {
+      const sys = runtimeSelect.value as ReadingAgentSystem;
       const path = project.value.trim();
       if (path) {
         if (!isAbsoluteLocalPath(path))
@@ -176,11 +318,37 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
         if (stat?.type !== "directory")
           throw new Error("项目目录不存在或不是文件夹，请重新选择。");
       }
+      if (sys === "antigravity") {
+        const agyPath = agyPathInput.value.trim();
+        if (agyPath) {
+          if (!isAbsoluteLocalPath(agyPath))
+            throw new Error("Antigravity CLI (agy) 路径请填写完整绝对路径。");
+          const stat = await getIOUtils()?.stat?.(agyPath);
+          if (!stat || stat.type === "directory")
+            throw new Error("指定的 agy 可执行文件不存在。");
+        }
+        setAntigravityBinaryPathPref(agyPath);
+        setAntigravityThoughtLevelPref(thoughtSelect.value);
+      }
       setSetting("agentProjectRoot", path);
-      setCodexRuntimeModelPref(model.value.trim());
+      writeModelFor(sys, model.value.trim());
       ctx.applyCodexDefaults();
-      ctx.say("问答默认项目和模型已保存，从下一轮起生效。");
+      ctx.say("问答默认设置已保存，从下一轮起生效。");
     }),
+  );
+
+  ai.append(
+    runtimeLabel,
+    projectLabel,
+    modelLabel,
+    choices,
+    antigravityBox,
+    html(
+      doc,
+      "p",
+      "默认项目和模型从下一轮问答起生效；后台生成精读草稿、术语表、矩阵和核验会在独立临时任务中运行，不污染当前对话记录。",
+    ),
+    aiActions,
   );
 
   // 3. Translation & Export Settings

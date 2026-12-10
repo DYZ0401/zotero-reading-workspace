@@ -1,3 +1,45 @@
+# Antigravity 问答与译文缺图/残图修复发布（3.9.23-reading.23）
+
+已完成 **3.9.23-reading.23** 问题修复、真实论文复测、单元与 Zotero 10 原生回归测试及 XPI 打包审计（`releases/zotero-reading-workspace-3.9.23-reading.23.xpi`）。
+
+## 根因与修复
+
+### 1. Antigravity (`agy` ACP) 在阅读工作区问答与后台任务中不可用
+
+- **问题根因**：
+  1. **系统切换与隔离任务路由缺陷**：[agentBridge.ts](src/readingWorkspace/agentBridge.ts) 在工作区直接挂载 Antigravity 对话前仅调用了 `setRuntimeConversationSystemEnabled("antigravity", true)`，若 Zotero 启动时未启用过 Antigravity 模式，不会执行 `prepareAntigravityStorage()` 初始化其 SQLite 会话表；同时 `runIsolatedTask` 仅在 `!options.allowTools` 时走 Antigravity，且 [refinement.ts](src/readingWorkspace/refinement.ts) 的 AI 精译写死了 Codex App Server；此外 `EmbeddedAgent.applyDefaults()` 会将用户显式设置的 `"Default"`（空字符串）思考强度强行覆盖为 `"medium"`。
+  2. **工作区设置页仅暴露 Codex 配置且缺少 `agy` 可执行路径/连接测试**（[settingsView.ts](src/readingWorkspace/settingsView.ts)）：此前设置页的模型读写、模型拉取与保存按钮全绑定在 `Codex` 偏好上。
+  3. **运行环境说明**：本机仅安装了 Antigravity 桌面版（`/home/dyz/.local/opt/antigravity/antigravity`），尚未安装可运行 `agy acp` 的独立命令行工具 **`agy`** CLI（默认位于 `~/.local/bin/agy` 等路径）。
+- **修复内容**：
+  - 新增轻量模块 [antigravityTask.ts](src/readingWorkspace/antigravityTask.ts)（不引入 `modules/contextPanel` 或 `.md` 技能索引），提供 `runAntigravityIsolatedTask` 与 `formatReadingAgentError`，当缺少 `agy` CLI 时直接提示准确的安装命令（`curl -fsSL https://antigravity.google/cli/install.sh | bash`）和路径设置入口。
+  - [agentBridge.ts](src/readingWorkspace/agentBridge.ts) 在挂载 Antigravity 对话前调用 `applyAntigravityModePreferenceChange(true)` 确保存储表就绪，尊重显式空字符串思考强度默认值，并让 `runIsolatedTask` 在 `system === "antigravity"` 时无论 `allowTools` 取值如何均路由至 Antigravity。
+  - [refinement.ts](src/readingWorkspace/refinement.ts) 在工作区选中 Antigravity 时改走 `Antigravity 精译`（`runAntigravityIsolatedTask`）。
+  - [settingsView.ts](src/readingWorkspace/settingsView.ts) 按当前选中运行时读写对应模型偏好，新增 Antigravity `agy` 可执行路径输入框、思考强度选择及「读取可用模型 / 测试 Agent 连接」按钮；[agyProcess.ts](src/antigravity/agyProcess.ts) 扩展 `~/.antigravity/bin` 等常见安装目录自动探测。
+
+### 2. 译文阅读视图缺图与多子图只裁出单半边问题
+
+- **问题根因**：
+  1. **纯矢量/复合图表被 SDT 漏检且旧恢复逻辑依赖 `native.blocks` 中的 `image` 节点**（[documentQuality.ts](src/readingWorkspace/documentQuality.ts)）：如 _Poke and Strike_（`GUGVI734`）第 7 索引页 `Figure 5`、_Learning robust perceptive locomotion_（`SN3ERFVP`）第 21 索引页 `Fig. S2` 均无 SDT `image` 节点，导致旧 `quality-v4-*.json` 缓存仅为空的 `96 bytes` 补丁。
+  2. **多子图仅部分位图入块（`Figure 10` 缺失右半部分 `(b)` 矢量示意图）**：SDT 仅识别出左侧 Isaac Lab 截图 `sdt-139`，遗漏了右侧同题注下的矢量图及 `(b)` / `θ px τ x` 标注。
+  3. **首次截图瞬态失败被永久记忆**（[figureTranslation.ts](src/readingWorkspace/figureTranslation.ts)、[translationPane.ts](src/readingWorkspace/translationPane.ts)）：`FigureTranslation.crop()` 会永久缓存已拒绝的 Promise，且 `trim()` 或懒加载失败后缺少自动重试。
+- **修复内容**：
+  - [documentQuality.ts](src/readingWorkspace/documentQuality.ts) 升级缓存版本至 `quality-v5-*`（旧 `quality-v4` 空白缓存重开即自动重建），新增基于真实 PDF 文本行几何（`source.textBlocks` -> `PageTextLine` + `isFigureBarrierLine`）的**题注驱动缺图恢复**与 **多子图局部扩展（`figureExpansions`）**，区分绕排正文（避免 `Figure 5` 切入左栏正文）与图内子图标签（保留 `(a)/(b)` 及 `Fig. S2` 子图标题），并通过 `captionDescriptionLength >= 4` 过滤附录目录行（如第 13 索引页裸 `Figure S1.` / `Figure S2.`），再经 `hasVisualInk` 像素验真过滤空白误报。
+  - [figureTranslation.ts](src/readingWorkspace/figureTranslation.ts) 为 `trimMedia` 区分内存缓存键、失败时清理 rejected Promise、并为 `trim()` 增加安全回退；[translationPane.ts](src/readingWorkspace/translationPane.ts) 为图片懒加载失败增加延迟重试与交互式「原图加载失败（点击重试）/ 查看原页」控件。
+
+## 验证结果
+
+- **真实 PDF 实测（隔离 `.scaffold/test/data` + PNG 视觉检查）**：
+  - _Poke and Strike_（`GUGVI734`）：第 7 索引页成功恢复完整 `Figure 5`（无左栏正文侵占）；第 15 索引页 `Figure 10` 自动扩展覆盖左侧仿真截图 `(a)` 与右侧 CartPole 矢量图 `(b)`。
+  - _Learning robust perceptive locomotion_（`SN3ERFVP`）：第 21 索引页成功恢复完整 `Fig. S2`（`A`/`B` 曲线、四张地形图与柱状图完整无裁切），第 13 索引页裸 `Figure S1.`/`Figure S2.` 目录行产生 `0` 误报。
+- **静态检查与风格**：涉及源码与测试通过 Prettier 与 ESLint 检查；`npm run typecheck`、`npm run check:architecture`（0 违规，保留既有基线 38 项历史迁移记录与 9 条 type-only 警告）、`npm run check:cycles`（0 循环）全通过。
+- **单元测试**：`npm run test:reading` 全部 10 个 `test-node/*.test.ts` 文件 **132/132 通过**（`agentBridge` 2、`annotationObserver` 9、`annotationProjection` 11、`documentQuality` 17、`featureFlags` 3、`linkedAnnotation` 18、`nativeInlineMath` 13、`nativeSelection` 15、`readingFeatures` 6、`readingWorkspace` 38，0 失败）；`python3 test-node/test_word_export.py` **7/7 通过**。
+- **隔离 Zotero 10 原生工作流回归**：
+  - `readingWorkspace` 全部 5 个核心工作流文件（`readingWorkspace.annotation` 17、`readingWorkspace.features` 4、`readingWorkspace.interaction` 16、`readingWorkspace.quality` 4、`readingWorkspace.workflow` 17）在混跑中 **58/58 通过**；同次 `antigravityTurn.workflow.test.ts` 中除第 1 项受 Zotero 刚启动时 `initAgentSubsystem()` 延迟初始化尚未就绪触发冷启动时序报错外，其余 **47/48 通过**。
+  - `acpClient.workflow.test.ts`（20/20）+ `readingWorkspace.translation.workflow.test.ts`（9/9，2 个需实时 API 的在线用例按设计跳过）+ `readingWorkspace.workflow.test.ts`（17/17）共 **46/46 通过（0 失败）**。
+- **打包产物**：`releases/zotero-reading-workspace-3.9.23-reading.23.xpi`（`5247609 bytes`，`150 entries`，SHA-256 `d2ab8227053a6f3526994f34c277562e5c0e80f6358de8b94d458910b7b1e1d1`）。
+
+---
+
 # 段尾原文映射修复与选区边界对齐发布（3.9.23-reading.22）
 
 已完成 **3.9.23-reading.22** 问题修复、真实论文复测、全量回归与 XPI 打包审计（`releases/zotero-reading-workspace-3.9.23-reading.22.xpi`，因当前 Zotero 正在运行未直接覆盖正式配置）。

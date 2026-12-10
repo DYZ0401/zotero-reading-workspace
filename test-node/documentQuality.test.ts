@@ -13,6 +13,7 @@ import {
   validQualityPatch,
   nativeQualityPatch,
   applyQualityPatch,
+  type PageTextLine,
 } from "../src/readingWorkspace/documentQuality";
 import { normalizeMineru } from "../src/readingWorkspace/document";
 import type { ReadingDocument, PaperRef } from "../src/readingWorkspace/types";
@@ -495,5 +496,266 @@ test("normalized MinerU media geometry is deduplicated against native PDF figure
       (a) => a.block.kind === "figure",
     ).length,
     0,
+  );
+});
+
+test("caption-driven recovery recovers wrapfigure (Poke and Strike Fig. 5) without colliding with body lines", () => {
+  const doc: ReadingDocument = {
+    schema: 1,
+    paper,
+    title: "Poke and Strike",
+    revision: "ps-1",
+    diagnostics: [],
+    blocks: [
+      {
+        blockId: "sdt-78",
+        kind: "paragraph",
+        quote:
+          "ing the highest estimation thresholds (to trigger exploration rewards) while maintaining sufficiently",
+        markdown: "",
+        locations: [
+          { pageIndex: 7, space: "pdf", bbox: [108, 695.3, 504, 719.2] },
+        ],
+      },
+      {
+        blockId: "sdt-81",
+        kind: "paragraph",
+        quote:
+          "(a) (b) Uncertainty estimates. Fig. 5a shows that both estimation errors and uncertainties decrease",
+        markdown: "",
+        locations: [
+          { pageIndex: 7, space: "pdf", bbox: [392.1, 602.3, 479.5, 613.5] },
+          { pageIndex: 7, space: "pdf", bbox: [108, 558.3, 501.1, 690.2] },
+        ],
+      },
+      {
+        blockId: "sdt-82",
+        kind: "paragraph",
+        quote:
+          "Figure 5: (a) RMSE and uncertainty of dynamic friction over time. (b) Uncertainty distribution",
+        markdown: "",
+        locations: [
+          { pageIndex: 7, space: "pdf", bbox: [349.6, 569.4, 504, 600.1] },
+        ],
+      },
+    ],
+    units: [],
+  };
+  const pageLines = new Map<number, PageTextLine[]>([
+    [
+      7,
+      [
+        {
+          bbox: [108, 707, 504, 719],
+          text: "ing the highest estimation thresholds (to trigger exploration rewards) while maintaining sufficiently",
+        },
+        {
+          bbox: [108, 695.3, 495, 706.5],
+          text: "low thresholds (to obtain more accurate estimates) is crucial. See Appx. C.3 for complete results.",
+        },
+        {
+          bbox: [108, 678, 338, 690],
+          text: "Uncertainty estimates. Fig. 5a shows that both estimation",
+        },
+        {
+          bbox: [108, 663, 338, 675],
+          text: "errors and uncertainties decrease as exploration progresses",
+        },
+        {
+          bbox: [108, 648, 338, 660],
+          text: "when rolling out the exploration policy 100 times for the",
+        },
+        { bbox: [392.1, 602.3, 405, 613.5], text: "(a)" },
+        { bbox: [468.0, 602.3, 479.5, 613.5], text: "(b)" },
+        { bbox: [358, 618, 412, 628], text: "Time [s]" },
+        { bbox: [452, 618, 498, 628], text: "Trial Outcome" },
+      ],
+    ],
+  ]);
+
+  const patch = nativeQualityPatch(doc, undefined, pageLines);
+  assert.equal(patch.additions.length, 1);
+  assert.equal(
+    patch.additions[0].block.blockId,
+    "recovered-caption-figure-sdt-82",
+  );
+  assert.equal(patch.additions[0].before, 2);
+  const [x0, y0, x1, y1] = patch.additions[0].block.locations[0].bbox;
+  assert.ok(x0 >= 340, `must stay clear of left-column prose, got x0=${x0}`);
+  assert.ok(x1 >= 504);
+  assert.ok(Math.abs(y0 - 604.1) < 1);
+  assert.ok(Math.abs(y1 - 691.3) < 1);
+  assert.equal(validQualityPatch(patch), true);
+});
+
+test("caption-driven recovery recovers compound subplot figures (Fig. S2) while ignoring bare supplementary list items", () => {
+  const doc: ReadingDocument = {
+    schema: 1,
+    paper,
+    title: "Perceptive Locomotion",
+    revision: "pl-1",
+    diagnostics: [],
+    blocks: [
+      {
+        blockId: "sdt-toc-s1",
+        kind: "paragraph",
+        quote: "Figure S1.",
+        markdown: "",
+        locations: [
+          { pageIndex: 13, space: "pdf", bbox: [41.8, 400, 120, 412] },
+        ],
+      },
+      {
+        blockId: "sdt-283",
+        kind: "paragraph",
+        quote:
+          "Fig. S1. Comparison of the presented controller to a proprioceptive baseline.",
+        markdown: "",
+        locations: [
+          { pageIndex: 21, space: "pdf", bbox: [41.8, 422.1, 565.8, 452.0] },
+        ],
+      },
+      {
+        blockId: "sdt-285",
+        kind: "paragraph",
+        quote: "A Learning curves of student training",
+        markdown: "",
+        locations: [
+          { pageIndex: 21, space: "pdf", bbox: [41.8, 394.5, 209.7, 403.2] },
+        ],
+      },
+      {
+        blockId: "sdt-284",
+        kind: "paragraph",
+        quote: "B Step traversal success rate",
+        markdown: "",
+        locations: [
+          { pageIndex: 21, space: "pdf", bbox: [41.8, 274.1, 173.2, 282.8] },
+        ],
+      },
+      {
+        blockId: "sdt-286",
+        kind: "paragraph",
+        quote: "Small noise",
+        markdown: "",
+        locations: [
+          { pageIndex: 21, space: "pdf", bbox: [99.2, 262.3, 144.9, 270.0] },
+        ],
+      },
+      {
+        blockId: "sdt-287",
+        kind: "paragraph",
+        quote: "Large noise",
+        markdown: "",
+        locations: [
+          { pageIndex: 21, space: "pdf", bbox: [98.9, 194.4, 144.9, 202.2] },
+        ],
+      },
+      {
+        blockId: "sdt-288",
+        kind: "paragraph",
+        quote:
+          "Fig. S2. Ablation analysis of the presented belief encoder. We compared GRU gate and MLP.",
+        markdown: "",
+        locations: [
+          { pageIndex: 21, space: "pdf", bbox: [41.6, 65.8, 565.8, 128.4] },
+        ],
+      },
+    ],
+    units: [],
+  };
+
+  const patch = nativeQualityPatch(doc);
+  assert.equal(
+    patch.additions.some((a) => a.block.locations[0].pageIndex === 13),
+    false,
+    "bare Figure S1. entry must not trigger figure recovery",
+  );
+  const s2 = patch.additions.find(
+    (a) => a.block.blockId === "recovered-caption-figure-sdt-288",
+  );
+  assert.ok(s2, "Fig. S2 must be recovered");
+  assert.equal(s2.before, 6);
+  assert.deepEqual(s2.block.locations[0].bbox, [37.6, 132.4, 569.8, 418.1]);
+});
+
+test("partial multi-panel figure expands to include vector subfigures and stays idempotent", () => {
+  const doc: ReadingDocument = {
+    schema: 1,
+    paper,
+    title: "Poke and Strike",
+    revision: "ps-fig10",
+    diagnostics: [],
+    blocks: [
+      {
+        blockId: "sdt-139",
+        kind: "figure",
+        media: true,
+        quote: "",
+        markdown: "",
+        locations: [
+          { pageIndex: 15, space: "pdf", bbox: [210.4, 618.9, 329.2, 700.1] },
+        ],
+      },
+      {
+        blockId: "sdt-140",
+        kind: "paragraph",
+        quote: "(a)",
+        markdown: "",
+        locations: [
+          { pageIndex: 15, space: "pdf", bbox: [263.1, 602.5, 274.1, 614.5] },
+        ],
+      },
+      {
+        blockId: "sdt-141",
+        kind: "paragraph",
+        quote: "θ px τ x",
+        markdown: "",
+        locations: [
+          { pageIndex: 15, space: "pdf", bbox: [336.7, 618.9, 401.6, 720] },
+        ],
+      },
+      {
+        blockId: "sdt-142",
+        kind: "paragraph",
+        quote: "(b)",
+        markdown: "",
+        locations: [
+          { pageIndex: 15, space: "pdf", bbox: [362.1, 602.5, 373.7, 614.5] },
+        ],
+      },
+      {
+        blockId: "sdt-143",
+        kind: "paragraph",
+        quote:
+          "Figure 10: CartPole environment (a) in Isaac Lab [40,41] and (b) horizontal view schematics.",
+        markdown: "",
+        locations: [
+          { pageIndex: 15, space: "pdf", bbox: [108, 557.8, 504, 591.6] },
+        ],
+      },
+    ],
+    units: [],
+  };
+
+  const patch = nativeQualityPatch(doc);
+  assert.equal(patch.additions.length, 0);
+  const exp = patch.figureExpansions?.["sdt-139"];
+  assert.ok(exp, "must expand partial panel sdt-139 to cover (b)");
+  assert.equal(exp.trimMedia, true);
+  assert.ok(exp.bbox[0] <= 210.4);
+  assert.ok(exp.bbox[2] >= 401.6);
+  assert.ok(exp.bbox[1] < 602.5);
+  assert.ok(exp.bbox[3] >= 720);
+  assert.equal(validQualityPatch(patch), true);
+
+  const merged = applyQualityPatch(doc, patch);
+  assert.deepEqual(applyQualityPatch(merged, patch), merged);
+  assert.equal(
+    validQualityPatch({
+      ...patch,
+      figureExpansions: { bad: { bbox: [10, 10, 5, 20] } },
+    }),
+    false,
   );
 });

@@ -102,12 +102,16 @@ function commonAgyDirectories(): string[] {
     const localAppData = readRuntimeEnvValue("LOCALAPPDATA") || "";
     return unique([
       home ? joinPath("\\", home, ".local", "bin") : "",
+      home ? joinPath("\\", home, ".antigravity", "bin") : "",
       localAppData ? joinPath("\\", localAppData, "Programs", "agy") : "",
     ]);
   }
   return unique([
     home ? joinPath("/", home, ".local", "bin") : "",
+    home ? joinPath("/", home, ".antigravity", "bin") : "",
+    home ? joinPath("/", home, ".gemini", "antigravity", "bin") : "",
     info.platform === "macos" ? "/opt/homebrew/bin" : "",
+    "/opt/antigravity/bin",
     "/usr/local/bin",
     "/usr/bin",
   ]);

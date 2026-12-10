@@ -528,6 +528,63 @@ export class TranslationPane {
     this.observer?.disconnect();
     const d = this.host.ownerDocument;
     const media = new Map<Element, SourceBlock>();
+    const loadMedia = (targetEl: Element, block: SourceBlock) => {
+      const w = d.defaultView!;
+      const run = () =>
+        this.mediaCrop ? this.mediaCrop(block) : this.source.crop(block);
+      const renderImage = (src: string) => {
+        if (!targetEl.isConnected || this.disposed) return;
+        const img = d.createElementNS(NS, "img") as HTMLImageElement;
+        img.src = src;
+        img.alt =
+          block.kind === "formula"
+            ? "原文公式"
+            : block.kind === "table"
+              ? "原文表格"
+              : "原文图片";
+        img.addEventListener(
+          "click",
+          () => void this.source.reveal(block).catch(this.fail),
+        );
+        targetEl.replaceChildren(img);
+      };
+      const showFallback = () => {
+        if (!targetEl.isConnected || this.disposed) return;
+        const retryBtn = d.createElementNS(NS, "button") as HTMLButtonElement;
+        retryBtn.type = "button";
+        retryBtn.textContent = "原图加载失败（点击重试）";
+        retryBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          targetEl.textContent = "原图加载中…";
+          loadMedia(targetEl, block);
+        });
+        const pageBtn = d.createElementNS(NS, "button") as HTMLButtonElement;
+        pageBtn.type = "button";
+        pageBtn.textContent = "查看原页";
+        pageBtn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          void this.source
+            .navigatePage(block.locations[0]?.pageIndex || 0)
+            .catch(this.fail);
+        });
+        targetEl.replaceChildren(retryBtn, d.createTextNode(" "), pageBtn);
+      };
+      void run()
+        .then(renderImage)
+        .catch((error) => {
+          if (typeof Zotero !== "undefined") Zotero.logError(error as Error);
+          w.setTimeout(() => {
+            if (!targetEl.isConnected || this.disposed) return;
+            void run()
+              .then(renderImage)
+              .catch((retryError) => {
+                if (typeof Zotero !== "undefined")
+                  Zotero.logError(retryError as Error);
+                showFallback();
+              });
+          }, 350);
+        });
+    };
     this.observer = new d.defaultView!.IntersectionObserver(
       (entries) => {
         for (const entry of entries)
@@ -535,32 +592,7 @@ export class TranslationPane {
             const block = media.get(entry.target);
             if (!block) continue;
             this.observer?.unobserve(entry.target);
-            void (
-              this.mediaCrop ? this.mediaCrop(block) : this.source.crop(block)
-            )
-              .then((src) => {
-                if (!entry.target.isConnected) return;
-                const img = d.createElementNS(NS, "img") as HTMLImageElement;
-                img.src = src;
-                img.alt =
-                  block.kind === "formula"
-                    ? "原文公式"
-                    : block.kind === "table"
-                      ? "原文表格"
-                      : "原文图片";
-                img.addEventListener(
-                  "click",
-                  () => void this.source.reveal(block).catch(this.fail),
-                );
-                entry.target.replaceChildren(img);
-              })
-              .catch(() => {
-                entry.target.textContent = "查看原页";
-                (entry.target as HTMLElement).onclick = () =>
-                  void this.source.navigatePage(
-                    block.locations[0]?.pageIndex || 0,
-                  );
-              });
+            loadMedia(entry.target, block);
           }
       },
       { root: this.scroller, rootMargin: "500px" },

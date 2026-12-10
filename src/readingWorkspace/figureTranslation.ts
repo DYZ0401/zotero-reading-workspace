@@ -59,7 +59,9 @@ export class FigureTranslation {
   }
   crop(document: ReadingDocument, block: SourceBlock): Promise<string> {
     const key = fingerprint(
-      paperIdentity(document.paper) + JSON.stringify(block.locations),
+      paperIdentity(document.paper) +
+        (block.trimMedia ? "trim:" : "raw:") +
+        JSON.stringify(block.locations),
     );
     let work = this.work.get(key);
     if (!work) {
@@ -67,56 +69,70 @@ export class FigureTranslation {
         .catch(() => this.source.crop(block))
         .then((image) => (block.trimMedia ? this.trim(image) : image));
       this.work.set(key, work);
+      void work.catch(() => {
+        if (this.work.get(key) === work) this.work.delete(key);
+      });
     }
     return work;
   }
   private async trim(image: string): Promise<string> {
-    const d = this.source.host.ownerDocument;
-    const img = d.createElementNS(
-      "http://www.w3.org/1999/xhtml",
-      "img",
-    ) as HTMLImageElement;
-    await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = reject;
-      img.src = image;
-    });
-    const canvas = d.createElementNS(
-      "http://www.w3.org/1999/xhtml",
-      "canvas",
-    ) as HTMLCanvasElement;
-    canvas.width = img.naturalWidth;
-    canvas.height = img.naturalHeight;
-    const c = canvas.getContext("2d")!;
-    c.drawImage(img, 0, 0);
-    const pixels = c.getImageData(0, 0, canvas.width, canvas.height).data;
-    let left = canvas.width,
-      top = canvas.height,
-      right = -1,
-      bottom = -1;
-    for (let y = 0; y < canvas.height; y++)
-      for (let x = 0; x < canvas.width; x++) {
-        const at = (y * canvas.width + x) * 4;
-        if (
-          pixels[at + 3] > 50 &&
-          Math.min(pixels[at], pixels[at + 1], pixels[at + 2]) < 240
-        ) {
-          left = Math.min(left, x);
-          right = Math.max(right, x);
-          top = Math.min(top, y);
-          bottom = Math.max(bottom, y);
+    try {
+      const d = this.source.host.ownerDocument;
+      const img = d.createElementNS(
+        "http://www.w3.org/1999/xhtml",
+        "img",
+      ) as HTMLImageElement;
+      await new Promise<void>((resolve, reject) => {
+        img.onload = () => resolve();
+        img.onerror = reject;
+        img.src = image;
+      });
+      if (!img.naturalWidth || !img.naturalHeight) return image;
+      const canvas = d.createElementNS(
+        "http://www.w3.org/1999/xhtml",
+        "canvas",
+      ) as HTMLCanvasElement;
+      canvas.width = img.naturalWidth;
+      canvas.height = img.naturalHeight;
+      const c = canvas.getContext("2d");
+      if (!c) return image;
+      c.drawImage(img, 0, 0);
+      const pixels = c.getImageData(0, 0, canvas.width, canvas.height).data;
+      let left = canvas.width,
+        top = canvas.height,
+        right = -1,
+        bottom = -1;
+      for (let y = 0; y < canvas.height; y++)
+        for (let x = 0; x < canvas.width; x++) {
+          const at = (y * canvas.width + x) * 4;
+          if (
+            pixels[at + 3] > 50 &&
+            Math.min(pixels[at], pixels[at + 1], pixels[at + 2]) < 240
+          ) {
+            left = Math.min(left, x);
+            right = Math.max(right, x);
+            top = Math.min(top, y);
+            bottom = Math.max(bottom, y);
+          }
         }
-      }
-    if (right < left || bottom < top) return image;
-    left = Math.max(0, left - 3);
-    top = Math.max(0, top - 3);
-    right = Math.min(canvas.width - 1, right + 3);
-    bottom = Math.min(canvas.height - 1, bottom + 3);
-    const crop = c.getImageData(left, top, right - left + 1, bottom - top + 1);
-    canvas.width = crop.width;
-    canvas.height = crop.height;
-    canvas.getContext("2d")!.putImageData(crop, 0, 0);
-    return canvas.toDataURL("image/png");
+      if (right < left || bottom < top) return image;
+      left = Math.max(0, left - 3);
+      top = Math.max(0, top - 3);
+      right = Math.min(canvas.width - 1, right + 3);
+      bottom = Math.min(canvas.height - 1, bottom + 3);
+      const crop = c.getImageData(
+        left,
+        top,
+        right - left + 1,
+        bottom - top + 1,
+      );
+      canvas.width = crop.width;
+      canvas.height = crop.height;
+      canvas.getContext("2d")!.putImageData(crop, 0, 0);
+      return canvas.toDataURL("image/png");
+    } catch {
+      return image;
+    }
   }
   private async render(block: SourceBlock, key: string) {
     const original = await this.source.crop(block);

@@ -20,6 +20,7 @@ import { createRuntimePaperPortalItem } from "../services/context/runtimePortalI
 import { pluginStylesheetHref } from "../utils/pluginReload";
 import { includeReaderSelectedText } from "../modules/contextPanel/readerTextInclusion";
 import { setRuntimeConversationSystemEnabled } from "../shared/conversationSystemPrefs";
+import { applyAntigravityModePreferenceChange } from "../antigravity/modePreference";
 import type { RuntimeConversationSystem } from "../core/conversations/conversationSystems";
 import {
   getCodexRuntimeModelPref,
@@ -36,14 +37,14 @@ import {
   waitForCodexAppServerTurnCompletion,
 } from "../utils/codexAppServerProcess";
 import {
-  ANTIGRAVITY_DEFAULT_READER_MODEL,
-  createAntigravityReaderCompletion,
-} from "../antigravity/readerCompletion";
-import {
   getAntigravityRuntimeModelPref,
   getAntigravityThoughtLevelPref,
 } from "../antigravity/prefs";
 import { getClaudeRuntimeModelPref } from "../claudeCode/prefs";
+import {
+  formatReadingAgentError,
+  runAntigravityIsolatedTask,
+} from "./antigravityTask";
 import {
   chatHistory,
   getPendingRequestId,
@@ -88,6 +89,8 @@ function toConversationSystem(
   return system === "claude" ? "claude_code" : system;
 }
 
+export { formatReadingAgentError };
+
 export function readingAgentLabel(system = getReadingAgentSystem()): string {
   if (system === "antigravity") return "Antigravity (ACP)";
   if (system === "claude") return "Claude Code";
@@ -120,7 +123,11 @@ export class EmbeddedAgent {
     const work = (async () => {
       const parent = this.attachment.parentItem || this.attachment;
       const runtime = toConversationSystem(this.system);
-      setRuntimeConversationSystemEnabled(runtime, true);
+      if (runtime === "antigravity") {
+        await applyAntigravityModePreferenceChange(true);
+      } else {
+        setRuntimeConversationSystemEnabled(runtime, true);
+      }
       const entry = await provisionDefaultPaperConversation({
         system: runtime,
         libraryID: parent.libraryID,
@@ -204,7 +211,7 @@ export class EmbeddedAgent {
       if (model)
         surfaceChoices.antigravityRuntimeModel.set(model, this.surface);
       surfaceChoices.antigravityThoughtLevel.set(
-        getAntigravityThoughtLevelPref() || "medium",
+        getAntigravityThoughtLevelPref(),
         this.surface,
       );
     } else if (this.system === "claude") {
@@ -400,20 +407,13 @@ export async function runIsolatedTask(
     return { text, backend: "custom-runner" };
   }
   const system = options.system || getReadingAgentSystem();
-  if (system === "antigravity" && !options.allowTools) {
-    const complete = createAntigravityReaderCompletion();
-    const res = await complete(options.prompt, {
-      model:
-        getAntigravityRuntimeModelPref() || ANTIGRAVITY_DEFAULT_READER_MODEL,
-      reasoning: {
-        provider: "gemini",
-        level: (getAntigravityThoughtLevelPref() as any) || "low",
-      },
-      systemMessages: options.systemPrompt ? [options.systemPrompt] : undefined,
+  if (system === "antigravity") {
+    return runAntigravityIsolatedTask({
+      prompt: options.prompt,
+      systemPrompt: options.systemPrompt,
       signal: options.signal,
-      timeoutMs: options.timeoutMs ?? 180000,
+      timeoutMs: options.timeoutMs,
     });
-    return { text: res.text, backend: "antigravity" };
   }
   const cwd =
     options.cwd ||
@@ -472,21 +472,6 @@ export async function runIsolatedTask(
       },
     );
     return { text, backend: "codex" };
-  }
-  if (system === "antigravity") {
-    const complete = createAntigravityReaderCompletion();
-    const res = await complete(options.prompt, {
-      model:
-        getAntigravityRuntimeModelPref() || ANTIGRAVITY_DEFAULT_READER_MODEL,
-      reasoning: {
-        provider: "gemini",
-        level: (getAntigravityThoughtLevelPref() as any) || "low",
-      },
-      systemMessages: options.systemPrompt ? [options.systemPrompt] : undefined,
-      signal: options.signal,
-      timeoutMs: options.timeoutMs ?? 180000,
-    });
-    return { text: res.text, backend: "antigravity" };
   }
   throw new Error(
     `当前选择的后台运行时（${readingAgentLabel(system)}）尚未就绪，请在设置中配置本机路径或切换为 Codex / Antigravity。`,
