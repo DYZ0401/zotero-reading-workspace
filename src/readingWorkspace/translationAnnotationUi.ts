@@ -391,7 +391,11 @@ export function openCommentEditor(
     ctx.onClose?.(pop);
   };
   const onEsc = (e: KeyboardEvent) => {
-    if (e.key === "Escape") closeEditor();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      closeEditor();
+    }
   };
   const onOutside = (e: PointerEvent) => {
     if (!e.composedPath().includes(pop)) closeEditor();
@@ -542,6 +546,9 @@ export function openSavedAnnotationPopover(
   menu.append(status);
   const onEsc = (e: KeyboardEvent) => {
     if (e.key === "Escape") {
+      if (d.querySelector(".rw-comment-popover")) return;
+      e.preventDefault();
+      e.stopPropagation();
       d.removeEventListener("keydown", onEsc, true);
       ctx.onClearSelection();
     }

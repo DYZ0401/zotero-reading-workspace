@@ -1,5 +1,5 @@
 import { runIsolatedTask } from "./agentBridge";
-import { html } from "./dom";
+import { html, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { buildQuickLookupPrompt } from "./prompts";
 import { PHRASE_CATEGORIES, type PhraseCategory } from "./phrasebank";
@@ -206,16 +206,24 @@ function showQuickLookupCard(
     card.remove();
   };
   const onEsc = (e: KeyboardEvent) => {
-    if (e.key === "Escape") cleanup();
+    if (e.key === "Escape") {
+      e.preventDefault();
+      e.stopPropagation();
+      cleanup();
+    }
   };
   const onOutside = (e: PointerEvent) => {
     if (!e.composedPath().includes(card)) cleanup();
   };
   d.addEventListener("keydown", onEsc, true);
   d.addEventListener("pointerdown", onOutside, true);
-  const closeBtn = html(d, "button", "×");
+  const closeBtn = setCloseButtonIcon(
+    html(d, "button"),
+    d,
+    "关闭",
+    "关闭（Esc）",
+  );
   closeBtn.type = "button";
-  closeBtn.title = "关闭 (Esc)";
   closeBtn.addEventListener("click", cleanup);
   head.append(closeBtn);
 

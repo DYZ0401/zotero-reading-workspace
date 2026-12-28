@@ -120,6 +120,15 @@ export class PhrasebankDrawer {
         if (e.key !== "Escape" || !this.drawer?.isConnected) return;
         const rect = this.drawer.getBoundingClientRect();
         if (rect.width <= 0 || rect.height <= 0) return;
+        if (
+          d.querySelector(
+            "details.rw-menu[open], .rw-article-toolbar details[open], .rw-quick-lookup-card, .rw-comment-popover, .rw-ref-popover, .rw-annotation-click-menu, .rw-selection-menu, .rw-capture-overlay, .rw-capture-bar",
+          )
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
         this.close();
       };
       d.addEventListener("keydown", onEsc, true);

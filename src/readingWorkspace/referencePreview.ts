@@ -325,7 +325,11 @@ export class ReferencePreviewController {
     const onAnchorLeave = () => this.scheduleHide(260);
     anchor.addEventListener("mouseleave", onAnchorLeave, { once: true });
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") this.hidePopover();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.hidePopover();
+      }
     };
     d.addEventListener("keydown", onEsc, true);
     this.popoverCleanups.push(

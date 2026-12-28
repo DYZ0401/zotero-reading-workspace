@@ -588,69 +588,86 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
     workspace.referencePreview.clearOverlays();
     assert.isNull(doc.querySelector(".rw-pin-tray"));
 
-    // (b) Notes tab annotation slot appears/hides reactively without recreating <note-editor>
+    // (b) Notes tab annotation slot and research bar appear/hide reactively without recreating <note-editor>
     const note = new Zotero.Item("note");
     note.parentID = parent.id;
     note.setNote("<h1>Lifecycle Note</h1><p>Content</p>");
     await note.saveTx();
 
-    workspace.note = note;
-    workspace.togglePanel("note");
+    try {
+      api.setFeatureEnabled("claimVerification", false);
+      api.setFeatureEnabled("meetingOutline", false);
+      api.setFeatureEnabled("phrasebank", false);
+      workspace.note = note;
+      workspace.togglePanel("note");
 
-    await waitUntil(
-      () => Boolean(workspace.content.querySelector("note-editor")),
-      "expected <note-editor> in Notes tab",
-    );
-    const editorBefore = workspace.content.querySelector("note-editor");
-    const annSlot = workspace.content.querySelector(
-      ".rw-note-ann-slot",
-    ) as HTMLElement | null;
-    assert.isOk(annSlot, "expected .rw-note-ann-slot in Notes research bar");
-    assert.isTrue(
-      annSlot!.hidden,
-      "annotation slot should start hidden with 0 annotations",
-    );
+      await waitUntil(
+        () => Boolean(workspace.content.querySelector("note-editor")),
+        "expected <note-editor> in Notes tab",
+      );
+      const editorBefore = workspace.content.querySelector("note-editor");
+      const annSlot = workspace.content.querySelector(
+        ".rw-note-ann-slot",
+      ) as HTMLElement | null;
+      const researchBar = workspace.content.querySelector(
+        ".rw-note-research-bar",
+      ) as HTMLElement | null;
+      assert.isOk(annSlot, "expected .rw-note-ann-slot in Notes research bar");
+      assert.isOk(researchBar, "expected .rw-note-research-bar in Notes tab");
+      assert.isTrue(
+        annSlot!.hidden,
+        "annotation slot should start hidden with 0 annotations",
+      );
+      assert.isTrue(
+        researchBar!.hidden,
+        "research bar should start hidden when all children are hidden",
+      );
 
-    const targetUnit = workspace.document.units.find(
-      (u: any) => u.translatable !== false && u.locations?.length > 0,
-    );
-    assert.isOk(
-      targetUnit,
-      "expected mapped unit for live annotation slot test",
-    );
-    const quote = targetUnit.quote || "";
-    await workspace.acceptArticleSelection(
-      [targetUnit.blockId],
-      quote,
-      "select",
-    );
-    await workspace.acceptArticleSelection(
-      [targetUnit.blockId],
-      quote,
-      "annotate:highlight:#ffd400",
-    );
+      const targetUnit = workspace.document.units.find(
+        (u: any) => u.translatable !== false && u.locations?.length > 0,
+      );
+      assert.isOk(
+        targetUnit,
+        "expected mapped unit for live annotation slot test",
+      );
+      const quote = targetUnit.quote || "";
+      await workspace.acceptArticleSelection(
+        [targetUnit.blockId],
+        quote,
+        "select",
+      );
+      await workspace.acceptArticleSelection(
+        [targetUnit.blockId],
+        quote,
+        "annotate:highlight:#ffd400",
+      );
 
-    await waitUntil(
-      () => !annSlot!.hidden,
-      "annotation slot should become visible when a native annotation is added",
-    );
-    assert.strictEqual(
-      workspace.content.querySelector("note-editor"),
-      editorBefore,
-      "adding an annotation must not recreate <note-editor>",
-    );
+      await waitUntil(
+        () => !annSlot!.hidden && !researchBar!.hidden,
+        "annotation slot and research bar should become visible when a native annotation is added",
+      );
+      assert.strictEqual(
+        workspace.content.querySelector("note-editor"),
+        editorBefore,
+        "adding an annotation must not recreate <note-editor>",
+      );
 
-    for (const a of pdf.getAnnotations()) await Zotero.Items.erase(a.id);
-    await waitUntil(
-      () => annSlot!.hidden,
-      "annotation slot should hide again when all native annotations are removed",
-    );
-    assert.strictEqual(
-      workspace.content.querySelector("note-editor"),
-      editorBefore,
-      "removing annotations must not recreate <note-editor>",
-    );
+      for (const a of pdf.getAnnotations()) await Zotero.Items.erase(a.id);
+      await waitUntil(
+        () => annSlot!.hidden && researchBar!.hidden,
+        "annotation slot and research bar should hide again when all native annotations are removed",
+      );
+      assert.strictEqual(
+        workspace.content.querySelector("note-editor"),
+        editorBefore,
+        "removing annotations must not recreate <note-editor>",
+      );
 
-    workspace.togglePanel("read");
+      workspace.togglePanel("read");
+    } finally {
+      api.applyFeaturePreset("all");
+      if (workspace.note?.id === note.id) workspace.note = undefined;
+      if (!note.deleted) await Zotero.Items.erase(note.id);
+    }
   });
 });

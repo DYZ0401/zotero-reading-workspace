@@ -1,4 +1,4 @@
-import { html } from "./dom";
+import { html, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { buildRegionLatexPrompt, buildRegionTablePrompt } from "./prompts";
 import { appendAnswer } from "./notes";
@@ -156,6 +156,8 @@ export class RegionCaptureController {
 
     const cleanupKey = (e: KeyboardEvent) => {
       if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
         this.cancelCapture();
       }
     };
@@ -331,9 +333,13 @@ export class RegionCaptureController {
 
     const head = html(d, "div", undefined, "rw-capture-bar-head");
     head.append(html(d, "strong", `第 ${pageIndex + 1} 页框选截图`));
-    const closeBtn = html(d, "button", "×");
+    const closeBtn = setCloseButtonIcon(
+      html(d, "button"),
+      d,
+      "关闭",
+      "关闭（Esc）",
+    );
     closeBtn.type = "button";
-    closeBtn.title = "关闭 (Esc)";
     closeBtn.addEventListener("click", () => this.closeBar());
     head.append(closeBtn);
 
@@ -422,7 +428,11 @@ export class RegionCaptureController {
     });
 
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") this.closeBar();
+      if (e.key === "Escape") {
+        e.preventDefault();
+        e.stopPropagation();
+        this.closeBar();
+      }
     };
     d.addEventListener("keydown", onEsc, true);
     this.barCleanups.push(() => d.removeEventListener("keydown", onEsc, true));

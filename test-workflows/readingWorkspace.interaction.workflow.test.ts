@@ -1323,10 +1323,15 @@ describe("workflow: real article selection and continuous scroll", function () {
       await nativePopupClick(`.selection-popup .tool-toggle .${type}`);
       await nativePopupClick(".selection-popup .colors .color-button");
       await waitUntil(
-        () => pdf.getAnnotations().some((n: any) => !before.has(n.key)),
+        () =>
+          pdf
+            .getAnnotations()
+            .some((n: any) => !before.has(n.key) && n.annotationType === type),
         "cross-page native annotation saved",
       );
-      const saved = pdf.getAnnotations().find((n: any) => !before.has(n.key));
+      const saved = pdf
+        .getAnnotations()
+        .find((n: any) => !before.has(n.key) && n.annotationType === type);
       const stored = JSON.parse(saved.annotationPosition);
       assert.equal(saved.annotationType, type);
       assert.equal(stored.pageIndex, 0);

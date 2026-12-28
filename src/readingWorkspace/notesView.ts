@@ -128,6 +128,13 @@ export function syncNotesAnnotationSlot(
   if (slot) {
     slot.hidden = count <= 0;
   }
+  const researchBar = (slot?.closest(".rw-note-research-bar") ??
+    container.querySelector(".rw-note-research-bar")) as HTMLElement | null;
+  if (researchBar) {
+    researchBar.hidden = !Array.from(researchBar.children).some(
+      (el) => !(el as HTMLElement).hidden,
+    );
+  }
 }
 
 export function renderNotesView(ctx: NotesViewContext): void {
@@ -515,6 +522,9 @@ export function renderNotesView(ctx: NotesViewContext): void {
     );
   }
   if (hasExtraActions) {
+    researchBar.hidden = !Array.from(researchBar.children).some(
+      (el) => !(el as HTMLElement).hidden,
+    );
     root.append(researchBar);
   }
 

@@ -198,7 +198,7 @@ export function captureArticleSelection(
       action === "copy"
         ? "复制选文（Ctrl/Cmd+C）"
         : action === "refine"
-          ? "通过本机 Codex 精译所选句组"
+          ? "通过当前 Agent 精译所选句组"
           : label;
     button.addEventListener("mousedown", (e) => e.preventDefault());
     button.addEventListener("click", () => {

@@ -201,7 +201,7 @@ export class SkimTriageController {
       if (rect.width <= 0 || rect.height <= 0) return;
       if (
         d.querySelector(
-          "details.rw-menu[open], .rw-article-toolbar details[open], .rw-drawer, .rw-find-bar:not([hidden]), .rw-comment-popover, .rw-ref-popover, .rw-annotation-click-menu, .rw-selection-menu",
+          "details.rw-menu[open], .rw-article-toolbar details[open], .rw-drawer, .rw-find-bar:not([hidden]), .rw-quick-lookup-card, .rw-comment-popover, .rw-ref-popover, .rw-annotation-click-menu, .rw-selection-menu, .rw-capture-overlay, .rw-capture-bar, .rw-symbol-tooltip",
         )
       ) {
         return;

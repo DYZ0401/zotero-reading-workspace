@@ -429,6 +429,15 @@ export class SymbolGlossaryController {
       if (e.key !== "Escape" || !this.drawer?.isConnected) return;
       const rect = this.drawer.getBoundingClientRect();
       if (rect.width <= 0 || rect.height <= 0) return;
+      if (
+        d.querySelector(
+          "details.rw-menu[open], .rw-article-toolbar details[open], .rw-quick-lookup-card, .rw-comment-popover, .rw-ref-popover, .rw-annotation-click-menu, .rw-selection-menu, .rw-capture-overlay, .rw-capture-bar",
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
       this.closeDrawer();
     };
     d.addEventListener("keydown", onEsc, true);
@@ -437,9 +446,11 @@ export class SymbolGlossaryController {
     this.onDrawerChange?.();
   }
 
+  private drawerQuery = "";
   private editingIndex: number | "new" | null = null;
 
-  private renderDrawer(query = ""): void {
+  private renderDrawer(query = this.drawerQuery): void {
+    this.drawerQuery = query;
     const drawer = this.drawer;
     if (!drawer || !drawer.isConnected) return;
     const d = drawer.ownerDocument;
@@ -454,7 +465,7 @@ export class SymbolGlossaryController {
     addBtn.type = "button";
     addBtn.addEventListener("click", () => {
       this.editingIndex = this.editingIndex === "new" ? null : "new";
-      this.renderDrawer(search.value);
+      this.renderDrawer(this.drawerQuery);
     });
     const enrichBtn = html(d, "button", "AI 补全符号");
     enrichBtn.type = "button";
@@ -472,7 +483,7 @@ export class SymbolGlossaryController {
         if (this.disposed) return;
         this.entries = next;
         await saveSymbolGlossary(doc.paper, next);
-        this.renderDrawer(search.value);
+        this.renderDrawer(this.drawerQuery);
       }).finally(() => {
         if (enrichBtn.isConnected) {
           enrichBtn.disabled = false;
@@ -495,13 +506,14 @@ export class SymbolGlossaryController {
     search.type = "search";
     search.placeholder = "搜索符号或含义…";
     search.setAttribute("aria-label", "搜索符号或含义");
-    search.value = query;
-    search.addEventListener("input", () =>
-      this.renderDrawerList(list, search.value),
-    );
+    search.value = this.drawerQuery;
+    search.addEventListener("input", () => {
+      this.drawerQuery = search.value;
+      this.renderDrawerList(list, this.drawerQuery);
+    });
 
     const list = html(d, "div", undefined, "rw-drawer-list");
-    this.renderDrawerList(list, query);
+    this.renderDrawerList(list, this.drawerQuery);
 
     drawer.append(head, search);
     if (this.editingIndex === "new") {
@@ -514,7 +526,7 @@ export class SymbolGlossaryController {
           ];
           if (this.doc) await saveSymbolGlossary(this.doc.paper, this.entries);
           this.editingIndex = null;
-          this.renderDrawer(search.value);
+          this.renderDrawer(this.drawerQuery);
         }),
       );
     }
@@ -549,7 +561,7 @@ export class SymbolGlossaryController {
     cancelBtn.type = "button";
     cancelBtn.addEventListener("click", () => {
       this.editingIndex = null;
-      this.renderDrawer();
+      this.renderDrawer(this.drawerQuery);
     });
     row.append(saveBtn, cancelBtn);
     form.append(symInput, meaningInput, row);
@@ -594,7 +606,7 @@ export class SymbolGlossaryController {
             if (this.doc)
               await saveSymbolGlossary(this.doc.paper, this.entries);
             this.editingIndex = null;
-            this.renderDrawer(query);
+            this.renderDrawer(this.drawerQuery);
           }),
         );
         continue;
@@ -640,7 +652,7 @@ export class SymbolGlossaryController {
       editBtn.type = "button";
       editBtn.addEventListener("click", () => {
         this.editingIndex = idx;
-        this.renderDrawer(query);
+        this.renderDrawer(this.drawerQuery);
       });
       const delBtn = setCloseButtonIcon(
         html(d, "button"),
@@ -652,7 +664,7 @@ export class SymbolGlossaryController {
       delBtn.addEventListener("click", () => {
         this.entries = this.entries.filter((_, i) => i !== idx);
         if (this.doc) void saveSymbolGlossary(this.doc.paper, this.entries);
-        this.renderDrawer(query);
+        this.renderDrawer(this.drawerQuery);
       });
       ops.append(editBtn, delBtn);
       wrap.append(row, ops);
