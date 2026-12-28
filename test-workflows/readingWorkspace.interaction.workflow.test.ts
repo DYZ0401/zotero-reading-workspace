@@ -3,6 +3,71 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 declare const Zotero: any;
 declare const IOUtils: any;
 
+function sendMouse(
+  win: any,
+  type: string,
+  x: number,
+  y: number,
+  button: number,
+  clickCount: number,
+  modifiers: number,
+  ignoreRootScrollFrame?: boolean,
+  pressure?: number,
+  inputSource?: number,
+  isDOMEventSynthesized?: boolean,
+  isWidgetEventSynthesized?: boolean,
+  buttons?: number,
+): void {
+  const target =
+    typeof (globalThis as any).Components?.utils?.unwaiveXrays === "function"
+      ? (globalThis as any).Components.utils.unwaiveXrays(win)
+      : win;
+  if (typeof target?.windowUtils?.sendMouseEvent === "function") {
+    const args: unknown[] = [type, x, y, button, clickCount, modifiers];
+    if (
+      ignoreRootScrollFrame !== undefined ||
+      pressure !== undefined ||
+      inputSource !== undefined ||
+      isDOMEventSynthesized !== undefined ||
+      isWidgetEventSynthesized !== undefined ||
+      buttons !== undefined
+    ) {
+      args.push(
+        ignoreRootScrollFrame ?? false,
+        pressure ?? 0,
+        inputSource ?? 0,
+        isDOMEventSynthesized ?? true,
+        isWidgetEventSynthesized ?? false,
+      );
+      if (buttons !== undefined) args.push(buttons);
+    }
+    target.windowUtils.sendMouseEvent(...args);
+    return;
+  }
+  if (typeof target?.synthesizeMouseEvent === "function") {
+    const eventInit: Record<string, unknown> = {
+      button,
+      clickCount,
+      modifiers,
+      ...(pressure !== undefined ? { pressure } : {}),
+      ...(inputSource !== undefined ? { inputSource } : {}),
+      ...(buttons !== undefined ? { buttons } : {}),
+    };
+    const options: Record<string, unknown> = {
+      ...(ignoreRootScrollFrame !== undefined ? { ignoreRootScrollFrame } : {}),
+      ...(isDOMEventSynthesized !== undefined ? { isDOMEventSynthesized } : {}),
+      ...(isWidgetEventSynthesized !== undefined
+        ? { isWidgetEventSynthesized }
+        : {}),
+    };
+    target.synthesizeMouseEvent(type, x, y, eventInit, options);
+    return;
+  }
+  throw new Error(
+    "Neither windowUtils.sendMouseEvent nor window.synthesizeMouseEvent is available",
+  );
+}
+
 describe("workflow: real article selection and continuous scroll", function () {
   this.timeout(240000);
   const results: Record<string, unknown> = {};
@@ -197,11 +262,12 @@ describe("workflow: real article selection and continuous scroll", function () {
       span.contains(d.elementFromPoint(start.x, start.y)),
       "mouse must hit the rendered article",
     );
-    w.windowUtils.sendMouseEvent("mousemove", start.x, start.y, 0, 0, 0);
-    w.windowUtils.sendMouseEvent("mousedown", start.x, start.y, 0, 1, 0);
+    sendMouse(w, "mousemove", start.x, start.y, 0, 0, 0);
+    sendMouse(w, "mousedown", start.x, start.y, 0, 1, 0);
     try {
       for (let i = 1; i <= 8; i++) {
-        w.windowUtils.sendMouseEvent(
+        sendMouse(
+          w,
           "mousemove",
           start.x + ((end.x - start.x) * i) / 8,
           start.y + ((end.y - start.y) * i) / 8,
@@ -218,8 +284,9 @@ describe("workflow: real article selection and continuous scroll", function () {
         await Zotero.Promise.delay(8);
       }
     } finally {
-      w.windowUtils.sendMouseEvent("mouseup", end.x, end.y, 0, 1, 0);
-      w.windowUtils.sendMouseEvent(
+      sendMouse(w, "mouseup", end.x, end.y, 0, 1, 0);
+      sendMouse(
+        w,
         "mousemove",
         end.x,
         end.y,
@@ -650,28 +717,15 @@ describe("workflow: real article selection and continuous scroll", function () {
       );
     }
     snapshot("start");
-    win.windowUtils.sendMouseEvent(
-      "mousemove",
-      current.start.x,
-      current.start.y,
-      0,
-      0,
-      0,
-    );
-    win.windowUtils.sendMouseEvent(
-      "mousedown",
-      current.start.x,
-      current.start.y,
-      0,
-      1,
-      0,
-    );
+    sendMouse(win, "mousemove", current.start.x, current.start.y, 0, 0, 0);
+    sendMouse(win, "mousedown", current.start.x, current.start.y, 0, 1, 0);
     try {
       revealGlyphs();
       current = await settle();
       for (let i = 1; i <= 8; i++) {
         current = points();
-        win.windowUtils.sendMouseEvent(
+        sendMouse(
+          win,
           "mousemove",
           current.start.x + ((current.end.x - current.start.x) * i) / 8,
           current.start.y + ((current.end.y - current.start.y) * i) / 8,
@@ -703,7 +757,8 @@ describe("workflow: real article selection and continuous scroll", function () {
           x: Math.max(bounds.left, Math.min(bounds.right, current.end.x)),
           y: Math.max(bounds.top, Math.min(bounds.bottom, current.end.y)),
         };
-      win.windowUtils.sendMouseEvent(
+      sendMouse(
+        win,
         "mousemove",
         release.x,
         release.y,
@@ -717,10 +772,11 @@ describe("workflow: real article selection and continuous scroll", function () {
         false,
         1,
       );
-      win.windowUtils.sendMouseEvent("mouseup", release.x, release.y, 0, 1, 0);
+      sendMouse(win, "mouseup", release.x, release.y, 0, 1, 0);
       // Real mouse movement after release resets Zotero's native AutoScroll
       // vector (its mouseup listener alone does not call disable()).
-      win.windowUtils.sendMouseEvent(
+      sendMouse(
+        win,
         "mousemove",
         release.x,
         release.y,
@@ -748,9 +804,9 @@ describe("workflow: real article selection and continuous scroll", function () {
     return { before, win, end: current.end };
   }
   function click(win: any, x: number, y: number) {
-    win.windowUtils.sendMouseEvent("mousemove", x, y, 0, 0, 0);
-    win.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
-    win.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
+    sendMouse(win, "mousemove", x, y, 0, 0, 0);
+    sendMouse(win, "mousedown", x, y, 0, 1, 0);
+    sendMouse(win, "mouseup", x, y, 0, 1, 0);
   }
   async function waitUntil(check: () => boolean, label: string) {
     const deadline = Date.now() + 10000;
@@ -804,14 +860,14 @@ describe("workflow: real article selection and continuous scroll", function () {
     button.addEventListener("click", (e: any) => (trusted = e.isTrusted), {
       once: true,
     });
-    uiWin.windowUtils.sendMouseEvent("mousemove", point.x, point.y, 0, 0, 0);
-    uiWin.windowUtils.sendMouseEvent("mousedown", point.x, point.y, 0, 1, 0);
+    sendMouse(uiWin, "mousemove", point.x, point.y, 0, 0, 0);
+    sendMouse(uiWin, "mousedown", point.x, point.y, 0, 1, 0);
     await new Promise<void>((resolve) =>
       uiWin.requestAnimationFrame(() => resolve()),
     );
     if (button.isConnected) rect = button.getBoundingClientRect();
     point = center();
-    uiWin.windowUtils.sendMouseEvent("mouseup", point.x, point.y, 0, 1, 0);
+    sendMouse(uiWin, "mouseup", point.x, point.y, 0, 1, 0);
     assert.isTrue(
       trusted,
       "native annotation control receives an actual click",

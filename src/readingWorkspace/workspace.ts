@@ -136,7 +136,7 @@ export class ReadingWorkspace {
   private sync = true;
   private note?: Zotero.Item;
   private projects: ProjectState[] = [];
-  private projectID = "locomotion";
+  private projectID = "default";
   private focusControl!: HTMLSelectElement;
   private pdfFocus: PDFFocus = "both";
   private focusMemory: Partial<
@@ -723,7 +723,6 @@ export class ReadingWorkspace {
       this.paper = await resolvePaper(this.attachment);
       this.projects = await loadProjects(this.paper.libraryURI);
       this.readingQueue = await loadReadingQueue(this.paper.libraryURI);
-      this.renderQueueBar();
       if (isFeatureEnabled("autoRelationIndex")) {
         this.relationWatcher = watchRelationIndex(
           this.attachment.libraryID,
@@ -741,7 +740,11 @@ export class ReadingWorkspace {
         panelRatio?: number;
         layout?: LayoutState;
       }>(this.viewName());
-      this.projectID = view?.projectID || "locomotion";
+      this.projectID =
+        (view?.projectID && this.projects.some((p) => p.id === view.projectID)
+          ? view.projectID
+          : this.projects[0]?.id) || "default";
+      this.renderQueueBar();
       this.setScrollMode(
         view?.scrollMode &&
           ["settled", "live", "independent"].includes(view.scrollMode)
@@ -1059,7 +1062,9 @@ export class ReadingWorkspace {
   }
 
   private project(): ProjectState | undefined {
-    return this.projects.find((p) => p.id === this.projectID);
+    return (
+      this.projects.find((p) => p.id === this.projectID) || this.projects[0]
+    );
   }
 
   private syncToolbarActiveStates(): void {

@@ -251,15 +251,211 @@ export async function exportWord(
   });
   return imported;
 }
+function renderInlineCode(text: string): string {
+  if (!text) return "";
+  if (!text.includes("`")) return `\`${text}\``;
+  return `\`\` ${text} \`\``;
+}
+
+function childNodesOf(parent: Node): Node[] {
+  const result: Node[] = [];
+  for (const node of Array.from(parent.childNodes)) {
+    if (node) result.push(node);
+  }
+  return result;
+}
+
+function renderMarkdownList(
+  listEl: Element,
+  ordered: boolean,
+  depth: number,
+): string {
+  const indent = "  ".repeat(depth);
+  const lines: string[] = [];
+  let index = 1;
+  for (const child of Array.from(listEl.children) as Element[]) {
+    if (child.tagName.toLowerCase() !== "li") continue;
+    const prefix = ordered ? `${index++}. ` : "- ";
+    const parts: string[] = [];
+    const nested: string[] = [];
+    for (const node of childNodesOf(child)) {
+      if (node.nodeType === 1) {
+        const tag = (node as Element).tagName.toLowerCase();
+        if (tag === "ul" || tag === "ol") {
+          const sub = renderMarkdownList(
+            node as Element,
+            tag === "ol",
+            depth + 1,
+          );
+          if (sub) nested.push(sub);
+          continue;
+        }
+      }
+      parts.push(renderMarkdownNode(node, depth));
+    }
+    const content = parts
+      .join("")
+      .replace(/\s*\n\s*/g, " ")
+      .trim();
+    lines.push(`${indent}${prefix}${content}`);
+    if (nested.length) lines.push(...nested);
+  }
+  return lines.join("\n");
+}
+
+function renderMarkdownTable(tableEl: Element): string {
+  const rows = (Array.from(tableEl.querySelectorAll("tr")) as Element[])
+    .filter(Boolean)
+    .map((tr) =>
+      (Array.from(tr.children) as Element[])
+        .filter((cell) => {
+          const t = cell.tagName.toLowerCase();
+          return t === "th" || t === "td";
+        })
+        .map((cell) =>
+          childNodesOf(cell)
+            .map((node) => renderMarkdownNode(node, 0))
+            .join("")
+            .trim()
+            .replace(/\r?\n+/g, "<br>")
+            .replace(/\|/g, "\\|"),
+        ),
+    )
+    .filter((cells) => cells.length > 0);
+  if (!rows.length) return "";
+  const width = Math.max(...rows.map((r) => r.length));
+  const pad = (row: string[]) => [
+    ...row,
+    ...Array.from({ length: Math.max(0, width - row.length) }, () => ""),
+  ];
+  const header = `| ${pad(rows[0]).join(" | ")} |`;
+  const sep = `| ${Array.from({ length: width }, () => "---").join(" | ")} |`;
+  const body = rows.slice(1).map((r) => `| ${pad(r).join(" | ")} |`);
+  return [header, sep, ...body].join("\n");
+}
+
+function renderMarkdownNode(node: Node, listDepth: number): string {
+  if (node.nodeType === 3) {
+    return (node.nodeValue || "").replace(/\s+/g, " ");
+  }
+  if (node.nodeType !== 1) return "";
+  const el = node as Element;
+  const tag = el.tagName.toLowerCase();
+  if (tag === "script" || tag === "style") return "";
+  if (tag === "br") return "\n";
+  if (tag === "hr") return "\n\n---\n\n";
+  if (tag === "pre") {
+    const raw = (el.textContent || "").replace(/\r\n/g, "\n");
+    if (el.classList?.contains("math")) return `\n\n${raw.trim()}\n\n`;
+    return `\n\n\`\`\`\n${raw.replace(/\n$/, "")}\n\`\`\`\n\n`;
+  }
+  if (tag === "code") {
+    return renderInlineCode(el.textContent || "");
+  }
+  if (tag === "span" && el.classList?.contains("math")) {
+    return (el.textContent || "").trim();
+  }
+  if (tag === "img") {
+    const alt = (el.getAttribute("alt") || "").replace(/\]/g, "\\]");
+    const src =
+      el.getAttribute("src") || el.getAttribute("data-attachment-key") || "";
+    return src ? `![${alt}](${src})` : alt;
+  }
+  if (tag === "ul" || tag === "ol") {
+    const rendered = renderMarkdownList(el, tag === "ol", listDepth);
+    return rendered ? `\n\n${rendered}\n\n` : "";
+  }
+  if (tag === "table") {
+    const rendered = renderMarkdownTable(el);
+    return rendered ? `\n\n${rendered}\n\n` : "";
+  }
+  const children = childNodesOf(el)
+    .map((child) => renderMarkdownNode(child, listDepth))
+    .join("");
+  if (/^h[1-6]$/.test(tag)) {
+    const level = Number(tag[1]);
+    const text = children.trim();
+    return text ? `\n\n${"#".repeat(level)} ${text}\n\n` : "";
+  }
+  if (tag === "strong" || tag === "b") {
+    const text = children.trim();
+    return text ? `**${text}**` : "";
+  }
+  if (tag === "em" || tag === "i") {
+    const text = children.trim();
+    return text ? `*${text}*` : "";
+  }
+  if (tag === "del" || tag === "s") {
+    const text = children.trim();
+    return text ? `~~${text}~~` : "";
+  }
+  if (tag === "a") {
+    const href = (el.getAttribute("href") || "").trim();
+    const label = children.trim();
+    if (href && label) return `[${label}](${href})`;
+    return label || href;
+  }
+  if (tag === "blockquote") {
+    const body = children.trim();
+    if (!body) return "";
+    const quoted = body
+      .split("\n")
+      .map((line) => (line.trim() ? `> ${line}` : ">"))
+      .join("\n");
+    return `\n\n${quoted}\n\n`;
+  }
+  if (
+    tag === "p" ||
+    tag === "div" ||
+    tag === "section" ||
+    tag === "article" ||
+    tag === "header" ||
+    tag === "footer"
+  ) {
+    const body = children.trim();
+    return body ? `\n\n${body}\n\n` : "";
+  }
+  return children;
+}
+
+function noteHtmlToMarkdown(rawHtml: string): string {
+  const Parser = (Zotero.getMainWindow() as any)?.DOMParser;
+  if (typeof Parser === "function") {
+    const doc = new Parser().parseFromString(rawHtml, "text/html") as Document;
+    const raw = childNodesOf(doc.body)
+      .map((node) => renderMarkdownNode(node, 0))
+      .join("");
+    const cleaned = raw
+      .replace(/[ \t]+\n/g, "\n")
+      .replace(/\n[ \t]+/g, "\n")
+      .replace(/\n{3,}/g, "\n\n")
+      .trim();
+    return cleaned ? `${cleaned}\n` : "";
+  }
+  const plain = rawHtml
+    .replace(/<br\s*\/?>/gi, "\n")
+    .replace(/<\/(?:p|div|h[1-6]|li|tr)>/gi, "\n\n")
+    .replace(/<[^>]+>/g, "")
+    .replace(/\n{3,}/g, "\n\n")
+    .trim();
+  return plain ? `${plain}\n` : "";
+}
+
 export async function exportMarkdown(note: Zotero.Item): Promise<string> {
+  const rawHtml = await readNativeNoteHtml(note);
+  let text: string | undefined;
   const api = (Zotero as any).BetterNotes?.api?.convert;
-  if (!api?.note2md) throw new Error("Markdown 导出需要 Better Notes。");
-  await readNativeNoteHtml(note);
-  const result = await api.note2md(note);
-  const text =
-    typeof result === "string" ? result : (result?.content ?? result?.md);
-  if (typeof text !== "string")
-    throw new Error("Better Notes 没有返回 Markdown 内容。");
+  if (typeof api?.note2md === "function") {
+    const result = await api.note2md(note);
+    const converted =
+      typeof result === "string" ? result : (result?.content ?? result?.md);
+    if (typeof converted === "string" && converted.trim()) {
+      text = converted;
+    }
+  }
+  if (typeof text !== "string") {
+    text = noteHtmlToMarkdown(rawHtml);
+  }
   const root = joinLocalPath(workspaceDir(), "exports");
   await ensureDir(root);
   const path = joinLocalPath(

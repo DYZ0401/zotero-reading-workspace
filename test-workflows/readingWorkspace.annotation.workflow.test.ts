@@ -3,6 +3,71 @@ import { PDFDocument, StandardFonts } from "pdf-lib";
 declare const Zotero: any;
 declare const IOUtils: any;
 
+function sendMouse(
+  win: any,
+  type: string,
+  x: number,
+  y: number,
+  button: number,
+  clickCount: number,
+  modifiers: number,
+  ignoreRootScrollFrame?: boolean,
+  pressure?: number,
+  inputSource?: number,
+  isDOMEventSynthesized?: boolean,
+  isWidgetEventSynthesized?: boolean,
+  buttons?: number,
+): void {
+  const target =
+    typeof (globalThis as any).Components?.utils?.unwaiveXrays === "function"
+      ? (globalThis as any).Components.utils.unwaiveXrays(win)
+      : win;
+  if (typeof target?.windowUtils?.sendMouseEvent === "function") {
+    const args: unknown[] = [type, x, y, button, clickCount, modifiers];
+    if (
+      ignoreRootScrollFrame !== undefined ||
+      pressure !== undefined ||
+      inputSource !== undefined ||
+      isDOMEventSynthesized !== undefined ||
+      isWidgetEventSynthesized !== undefined ||
+      buttons !== undefined
+    ) {
+      args.push(
+        ignoreRootScrollFrame ?? false,
+        pressure ?? 0,
+        inputSource ?? 0,
+        isDOMEventSynthesized ?? true,
+        isWidgetEventSynthesized ?? false,
+      );
+      if (buttons !== undefined) args.push(buttons);
+    }
+    target.windowUtils.sendMouseEvent(...args);
+    return;
+  }
+  if (typeof target?.synthesizeMouseEvent === "function") {
+    const eventInit: Record<string, unknown> = {
+      button,
+      clickCount,
+      modifiers,
+      ...(pressure !== undefined ? { pressure } : {}),
+      ...(inputSource !== undefined ? { inputSource } : {}),
+      ...(buttons !== undefined ? { buttons } : {}),
+    };
+    const options: Record<string, unknown> = {
+      ...(ignoreRootScrollFrame !== undefined ? { ignoreRootScrollFrame } : {}),
+      ...(isDOMEventSynthesized !== undefined ? { isDOMEventSynthesized } : {}),
+      ...(isWidgetEventSynthesized !== undefined
+        ? { isWidgetEventSynthesized }
+        : {}),
+    };
+    target.synthesizeMouseEvent(type, x, y, eventInit, options);
+    return;
+  }
+  throw new Error(
+    "Neither windowUtils.sendMouseEvent nor window.synthesizeMouseEvent is available",
+  );
+}
+
 describe("workflow: annotate original PDF from translated selection toolbar", function () {
   this.timeout(120000);
   let parent: any, pdf: any, workspace: any, w: any, d: any, root: string;
@@ -142,9 +207,9 @@ describe("workflow: annotate original PDF from translated selection toolbar", fu
       },
       { once: true },
     );
-    w.windowUtils.sendMouseEvent("mousemove", x, y, 0, 0, 0);
-    w.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
-    w.windowUtils.sendMouseEvent("mouseup", x, y, 0, 1, 0);
+    sendMouse(w, "mousemove", x, y, 0, 0, 0);
+    sendMouse(w, "mousedown", x, y, 0, 1, 0);
+    sendMouse(w, "mouseup", x, y, 0, 1, 0);
     assert.isTrue(trusted, "the translated control receives a real click");
   }
   async function select(unit: any, realDrag = false) {
@@ -177,9 +242,10 @@ describe("workflow: annotate original PDF from translated selection toolbar", fu
         y = (ar.top + ar.bottom) / 2,
         ex = br.right - 0.5,
         ey = (br.top + br.bottom) / 2;
-      w.windowUtils.sendMouseEvent("mousedown", x, y, 0, 1, 0);
+      sendMouse(w, "mousedown", x, y, 0, 1, 0);
       for (let i = 1; i <= 8; i++) {
-        w.windowUtils.sendMouseEvent(
+        sendMouse(
+          w,
           "mousemove",
           x + ((ex - x) * i) / 8,
           y + ((ey - y) * i) / 8,
@@ -195,21 +261,8 @@ describe("workflow: annotate original PDF from translated selection toolbar", fu
         );
         await Zotero.Promise.delay(25);
       }
-      w.windowUtils.sendMouseEvent("mouseup", ex, ey, 0, 1, 0);
-      w.windowUtils.sendMouseEvent(
-        "mousemove",
-        ex,
-        ey,
-        0,
-        0,
-        0,
-        false,
-        0,
-        1,
-        false,
-        false,
-        0,
-      );
+      sendMouse(w, "mouseup", ex, ey, 0, 1, 0);
+      sendMouse(w, "mousemove", ex, ey, 0, 0, 0, false, 0, 1, false, false, 0);
     } else {
       // Programmatic range setup must still establish the user's reading
       // intent; otherwise a pending restore can dismiss this synthetic popup.
