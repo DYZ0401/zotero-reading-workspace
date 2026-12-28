@@ -37,6 +37,39 @@ async function sha256Hex(bytes: Uint8Array): Promise<string> {
   return `len-${bytes.length}-${Date.now()}`;
 }
 
+export interface SimpleClientRect {
+  left: number;
+  top: number;
+  right: number;
+  bottom: number;
+}
+
+/** Pick the rendered PDF page with maximum overlap against a user-dragged screen box. */
+export function selectPageForClientRect(
+  pages: ReadonlyArray<{ pageIndex: number; rect: SimpleClientRect }>,
+  box: SimpleClientRect,
+  fallbackPageIndex: number,
+): { pageIndex: number; rect?: SimpleClientRect } {
+  let bestPage = fallbackPageIndex;
+  let bestRect: SimpleClientRect | undefined;
+  let bestArea = 0;
+  for (const entry of pages) {
+    const { rect } = entry;
+    const overlapW =
+      Math.min(box.right, rect.right) - Math.max(box.left, rect.left);
+    const overlapH =
+      Math.min(box.bottom, rect.bottom) - Math.max(box.top, rect.top);
+    if (overlapW <= 0 || overlapH <= 0) continue;
+    const area = overlapW * overlapH;
+    if (area > bestArea) {
+      bestArea = area;
+      bestPage = entry.pageIndex;
+      bestRect = rect;
+    }
+  }
+  return { pageIndex: bestPage, rect: bestRect };
+}
+
 export interface RegionCaptureCallbacks {
   adapter: ReaderAdapter;
   host: HTMLElement;
@@ -47,6 +80,7 @@ export interface RegionCaptureCallbacks {
     title: string,
     work: (signal: AbortSignal) => Promise<void>,
   ) => Promise<void>;
+  pinToPiP?: (title: string, dataUrl: string, pageIndex: number) => void;
   refreshNotesTab?: () => void;
   onStateChange?: () => void;
 }
@@ -184,41 +218,69 @@ export class RegionCaptureController {
     clientY2: number,
   ): Promise<void> {
     const adapter = this.cb.adapter;
-    const pageIndex = adapter.currentPage || 0;
-    const pageView = adapter.pdfViewer?.getPageView?.(pageIndex);
-    const pageDiv = pageView?.div as HTMLElement | undefined;
-    const pageRect = pageDiv?.getBoundingClientRect?.();
+    const fallbackPage = adapter.currentPage || 0;
     const hostRect = adapter.host.getBoundingClientRect();
+    const iframeWin =
+      adapter.pdfWindow ||
+      getPdfViewIframeWindow(getActivePdfView(adapter.reader)) ||
+      getReaderIframeWindow(adapter.reader);
+    const iframeRect = iframeWin?.frameElement?.getBoundingClientRect?.();
+    const offsetX = iframeRect ? iframeRect.left : 0;
+    const offsetY = iframeRect ? iframeRect.top : 0;
+
+    const candidateIndices = new Set<number>();
+    const totalPages = Math.max(
+      1,
+      Number(adapter.pageCount || adapter.pdfViewer?.pagesCount || 0) ||
+        fallbackPage + 2,
+    );
+    for (
+      let p = Math.max(0, fallbackPage - 1);
+      p <= Math.min(totalPages - 1, fallbackPage + 1);
+      p++
+    ) {
+      candidateIndices.add(p);
+    }
+    const rawPages = adapter.pdfViewer?._pages;
+    if (Array.isArray(rawPages)) {
+      for (let i = 0; i < rawPages.length; i++) {
+        if (rawPages[i]?.div) candidateIndices.add(i);
+      }
+    }
+    const pageRects: Array<{ pageIndex: number; rect: SimpleClientRect }> = [];
+    for (const idx of candidateIndices) {
+      const pv = adapter.pdfViewer?.getPageView?.(idx);
+      const div = pv?.div as HTMLElement | undefined;
+      const r = div?.getBoundingClientRect?.();
+      if (!r || r.width <= 10 || r.height <= 10) continue;
+      pageRects.push({
+        pageIndex: idx,
+        rect: {
+          left: offsetX + r.left,
+          top: offsetY + r.top,
+          right: offsetX + r.right,
+          bottom: offsetY + r.bottom,
+        },
+      });
+    }
+    const chosen = selectPageForClientRect(
+      pageRects,
+      { left: clientX1, top: clientY1, right: clientX2, bottom: clientY2 },
+      fallbackPage,
+    );
+    const pageIndex = chosen.pageIndex;
+    const pageRect = chosen.rect;
 
     // Map client screen rect into normalized [0..1000] PDF page coordinates.
     let normBox: [number, number, number, number];
-    if (pageRect && pageRect.width > 10 && pageRect.height > 10) {
-      const iframeWin =
-        adapter.pdfWindow ||
-        getPdfViewIframeWindow(getActivePdfView(adapter.reader)) ||
-        getReaderIframeWindow(adapter.reader);
-      const iframeRect = iframeWin?.frameElement?.getBoundingClientRect?.();
-      const offsetX = iframeRect ? iframeRect.left : 0;
-      const offsetY = iframeRect ? iframeRect.top : 0;
-      const relLeft = offsetX + pageRect.left;
-      const relTop = offsetY + pageRect.top;
+    if (pageRect) {
+      const w = pageRect.right - pageRect.left;
+      const h = pageRect.bottom - pageRect.top;
       normBox = [
-        Math.max(
-          0,
-          Math.min(1000, ((clientX1 - relLeft) / pageRect.width) * 1000),
-        ),
-        Math.max(
-          0,
-          Math.min(1000, ((clientY1 - relTop) / pageRect.height) * 1000),
-        ),
-        Math.max(
-          0,
-          Math.min(1000, ((clientX2 - relLeft) / pageRect.width) * 1000),
-        ),
-        Math.max(
-          0,
-          Math.min(1000, ((clientY2 - relTop) / pageRect.height) * 1000),
-        ),
+        Math.max(0, Math.min(1000, ((clientX1 - pageRect.left) / w) * 1000)),
+        Math.max(0, Math.min(1000, ((clientY1 - pageRect.top) / h) * 1000)),
+        Math.max(0, Math.min(1000, ((clientX2 - pageRect.left) / w) * 1000)),
+        Math.max(0, Math.min(1000, ((clientY2 - pageRect.top) / h) * 1000)),
       ];
     } else {
       normBox = [
@@ -366,6 +428,16 @@ export class RegionCaptureController {
     this.barCleanups.push(() => d.removeEventListener("keydown", onEsc, true));
 
     actions.append(askBtn, latexBtn, tableBtn, insertBtn);
+    if (this.cb.pinToPiP) {
+      const pinBtn = html(d, "button", "固定到画中画");
+      pinBtn.type = "button";
+      pinBtn.addEventListener("click", () => {
+        this.cb.pinToPiP?.(`第 ${pageIndex + 1} 页框选`, dataUrl, pageIndex);
+        this.cb.say("截图已固定到画中画");
+        this.closeBar();
+      });
+      actions.append(pinBtn);
+    }
     bar.append(head, previewImg, actions);
     d.documentElement.append(bar);
     this.bar = bar;

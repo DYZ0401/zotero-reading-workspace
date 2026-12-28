@@ -10,8 +10,11 @@ import {
 } from "./documentSampling";
 import { html } from "./dom";
 import { openNote } from "./notes";
-import { buildEvidenceMatrixCellPrompt } from "./prompts";
-import { readJSON, writeJSON } from "./store";
+import {
+  buildEvidenceMatrixCellPrompt,
+  buildEvidenceMatrixRowPrompt,
+} from "./prompts";
+import { readJSON, resolvePaper, writeJSON } from "./store";
 import type { PaperRef, ProjectState, ReadingDocument } from "./types";
 
 export interface MatrixColumn {
@@ -330,11 +333,30 @@ export function sampleMatrixColumnExcerpts(
   });
 }
 
+function extractPageAnchors(text: string): number[] {
+  return [
+    ...new Set(Array.from(text.matchAll(/\[p\.(\d+)\]/g), (m) => Number(m[1]))),
+  ];
+}
+
+/** Return only blank or locally-extracted columns; never overwrite manual or existing AI entries. */
+export function pendingMatrixColumns(
+  columns: readonly MatrixColumn[],
+  cells: Readonly<Record<string, MatrixCell>>,
+  paperKey: string,
+): MatrixColumn[] {
+  return columns.filter((col) => {
+    const existing = cells[cellKey(paperKey, col.id)];
+    return !existing || existing.source === "local";
+  });
+}
+
 export async function fillMatrixCellWithAI(
   doc: ReadingDocument,
   column: MatrixColumn,
   signal: AbortSignal,
   weights?: BucketWeights,
+  runner?: (prompt: string, signal: AbortSignal) => Promise<string>,
 ): Promise<MatrixCell> {
   const excerpts = formatSampledExcerpts(
     sampleMatrixColumnExcerpts(doc, column, weights),
@@ -349,17 +371,99 @@ export async function fillMatrixCellWithAI(
     signal,
     allowTools: false,
     timeoutMs: 90000,
+    runner,
   });
-  const pages = Array.from(res.text.matchAll(/\[p\.(\d+)\]/g), (m) =>
-    Number(m[1]),
-  );
+  const value = res.text.trim();
   return {
-    value: res.text.trim(),
-    pageAnchors: [...new Set(pages)],
+    value,
+    pageAnchors: extractPageAnchors(value),
     docRevision: doc.revision,
     source: "ai",
     updatedAt: new Date().toISOString(),
   };
+}
+
+/** Fill multiple blank/local matrix columns in a single structured JSON call, falling back per column if needed. */
+export async function fillMatrixRowWithAI(
+  doc: ReadingDocument,
+  columns: readonly MatrixColumn[],
+  signal: AbortSignal,
+  runner?: (prompt: string, signal: AbortSignal) => Promise<string>,
+): Promise<Record<string, MatrixCell>> {
+  const result: Record<string, MatrixCell> = {};
+  if (!columns.length) return result;
+  if (columns.length === 1) {
+    result[columns[0].id] = await fillMatrixCellWithAI(
+      doc,
+      columns[0],
+      signal,
+      undefined,
+      runner,
+    );
+    return result;
+  }
+  const seedIds = new Set<string>();
+  for (const col of columns) {
+    for (const hit of findLocalMatrixHits(doc, col, 3)) {
+      seedIds.add(hit.blockId);
+    }
+  }
+  const excerpts = formatSampledExcerpts(
+    sampleDocumentExcerpts(doc, {
+      maxBlocks: 56,
+      maxCharsPerBlock: 300,
+      minBlockChars: 17,
+      seedBlockIds: [...seedIds],
+    }),
+  );
+  const prompt = buildEvidenceMatrixRowPrompt(columns, excerpts);
+  let parsed: Record<string, unknown> | undefined;
+  try {
+    const res = await runIsolatedTask({
+      prompt,
+      signal,
+      allowTools: false,
+      timeoutMs: 120000,
+      runner,
+    });
+    const match = res.text.match(/\{[\s\S]*\}/);
+    if (match) {
+      const candidate = JSON.parse(match[0]);
+      if (
+        candidate &&
+        typeof candidate === "object" &&
+        !Array.isArray(candidate)
+      ) {
+        parsed = candidate as Record<string, unknown>;
+      }
+    }
+  } catch {
+    if (signal.aborted) throw new Error("已取消任务");
+  }
+  const now = new Date().toISOString();
+  for (const col of columns) {
+    if (signal.aborted) break;
+    const raw = parsed?.[col.id];
+    if (typeof raw === "string" && raw.trim()) {
+      const value = raw.trim();
+      result[col.id] = {
+        value,
+        pageAnchors: extractPageAnchors(value),
+        docRevision: doc.revision,
+        source: "ai",
+        updatedAt: now,
+      };
+    } else {
+      result[col.id] = await fillMatrixCellWithAI(
+        doc,
+        col,
+        signal,
+        undefined,
+        runner,
+      );
+    }
+  }
+  return result;
 }
 
 function escapeCsvCell(text: string): string {
@@ -421,6 +525,7 @@ export interface MatrixWidgetContext {
     work: (signal: AbortSignal) => Promise<void>,
   ) => Promise<void>;
   copyText: (text: string) => Promise<void>;
+  onJumpToPaperPage?: (itemKey: string, pageIndex: number) => void;
 }
 
 export function renderEvidenceMatrixWidget(ctx: MatrixWidgetContext): void {
@@ -513,20 +618,89 @@ export function renderEvidenceMatrixWidget(ctx: MatrixWidgetContext): void {
       ctx.button("AI 补全空白格", () =>
         ctx.run("正在补全对比矩阵…", async (signal) => {
           if (!readingDoc) throw new Error("当前论文正文尚未就绪。");
-          for (const col of curState.columns) {
-            if (signal.aborted) break;
-            const k = cellKey(paper.itemKey, col.id);
-            if (!curState.cells[k] || curState.cells[k].source !== "ai") {
-              curState.cells[k] = await fillMatrixCellWithAI(
-                readingDoc,
-                col,
-                signal,
-              );
-              await saveEvidenceMatrix(curState);
-              renderInner();
-            }
+          const pendingCols = pendingMatrixColumns(
+            curState.columns,
+            curState.cells,
+            paper.itemKey,
+          );
+          if (!pendingCols.length) {
+            ctx.say("当前论文没有待补全的空白格（已保护人工与 AI 单元格）。");
+            return;
           }
-          ctx.say("AI 对比矩阵补全完成。");
+          const filled = await fillMatrixRowWithAI(
+            readingDoc,
+            pendingCols,
+            signal,
+          );
+          for (const [colId, cell] of Object.entries(filled)) {
+            curState.cells[cellKey(paper.itemKey, colId)] = cell;
+          }
+          await saveEvidenceMatrix(curState);
+          renderInner();
+          ctx.say(
+            `AI 对比矩阵补全完成（已填 ${Object.keys(filled).length} 列）。`,
+          );
+        }),
+      ),
+      ctx.button("批量补全本项目（已缓存）", () =>
+        ctx.run("正在批量补全项目对比矩阵…", async (signal) => {
+          let completedPapers = 0;
+          let skippedPapers = 0;
+          for (const p of rows) {
+            if (signal.aborted) break;
+            const pendingCols = pendingMatrixColumns(
+              curState.columns,
+              curState.cells,
+              p.key,
+            );
+            if (!pendingCols.length) continue;
+            let cachedDoc: ReadingDocument | undefined =
+              p.key === paper.itemKey ? readingDoc : undefined;
+            if (!cachedDoc) {
+              try {
+                const item = Zotero.Items.getByLibraryAndKey(
+                  attachment.libraryID,
+                  p.key,
+                );
+                if (!item || item.deleted) {
+                  skippedPapers++;
+                  continue;
+                }
+                const att = item.isAttachment?.()
+                  ? item
+                  : await item.getBestAttachment?.();
+                if (!att || !att.isPDFAttachment?.()) {
+                  skippedPapers++;
+                  continue;
+                }
+                const paperRef = await resolvePaper(att);
+                cachedDoc = await readJSON<ReadingDocument>(
+                  `article-${fingerprint(JSON.stringify(paperRef))}.json`,
+                );
+              } catch {
+                skippedPapers++;
+                continue;
+              }
+            }
+            if (!cachedDoc?.blocks?.length) {
+              skippedPapers++;
+              continue;
+            }
+            const filled = await fillMatrixRowWithAI(
+              cachedDoc,
+              pendingCols,
+              signal,
+            );
+            for (const [colId, cell] of Object.entries(filled)) {
+              curState.cells[cellKey(p.key, colId)] = cell;
+            }
+            completedPapers++;
+            await saveEvidenceMatrix(curState);
+            renderInner();
+          }
+          ctx.say(
+            `已批量补全 ${completedPapers} 篇${skippedPapers ? `（跳过未缓存 ${skippedPapers} 篇）` : ""}。`,
+          );
         }),
       ),
       ctx.button("复制 Markdown", async () => {
@@ -568,22 +742,83 @@ export function renderEvidenceMatrixWidget(ctx: MatrixWidgetContext): void {
       tr.append(html(doc, "td", p.title.slice(0, 40)));
       for (const col of curState.columns) {
         const k = cellKey(p.key, col.id);
-        const td = html(doc, "td", curState.cells[k]?.value || "—");
+        const rawVal = curState.cells[k]?.value || "—";
+        const td = html(doc, "td");
+        // Render `[p.N]` anchors as clickable page jump buttons when callback is wired.
+        if (ctx.onJumpToPaperPage && /\[p\.\d+\]/.test(rawVal)) {
+          const parts = rawVal.split(/(\[p\.\d+\])/g);
+          for (const part of parts) {
+            const pm = part.match(/^\[p\.(\d+)\]$/);
+            if (pm) {
+              const pageIdx = Math.max(0, Number(pm[1]) - 1);
+              const link = html(doc, "button", part, "rw-matrix-page-link");
+              link.type = "button";
+              link.title = `跳转至第 ${pageIdx + 1} 页`;
+              link.addEventListener("click", (ev) => {
+                ev.stopPropagation();
+                ctx.onJumpToPaperPage?.(p.key, pageIdx);
+              });
+              td.append(link);
+            } else if (part) {
+              td.append(doc.createTextNode(part));
+            }
+          }
+        } else {
+          td.textContent = rawVal;
+        }
         td.title = "点击编辑此单元格";
         td.addEventListener("click", () => {
-          const next = doc.defaultView?.prompt?.(
-            `${p.title} - ${col.label}`,
-            curState.cells[k]?.value || "",
-          );
-          if (next === null || next === undefined) return;
-          curState.cells[k] = {
-            value: next,
-            pageAnchors: [],
-            docRevision: readingDoc?.revision || "",
-            source: "manual",
-            updatedAt: new Date().toISOString(),
+          if (td.querySelector(".rw-inline-editor")) return;
+          const prevVal = curState.cells[k]?.value || "";
+          const editorWrap = html(doc, "div", undefined, "rw-inline-editor");
+          const textarea = html(doc, "textarea") as HTMLTextAreaElement;
+          textarea.value = prevVal;
+          textarea.rows = 3;
+          const btnRow = html(doc, "div", undefined, "rw-actions");
+          let settled = false;
+          const commit = () => {
+            if (settled) return;
+            settled = true;
+            curState.cells[k] = {
+              value: textarea.value.trim(),
+              pageAnchors: extractPageAnchors(textarea.value),
+              docRevision: readingDoc?.revision || "",
+              source: "manual",
+              updatedAt: new Date().toISOString(),
+            };
+            void saveEvidenceMatrix(curState).then(renderInner);
           };
-          void saveEvidenceMatrix(curState).then(renderInner);
+          const cancel = () => {
+            if (settled) return;
+            settled = true;
+            renderInner();
+          };
+          const saveBtn = html(doc, "button", "保存");
+          saveBtn.type = "button";
+          saveBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            commit();
+          });
+          const cancelBtn = html(doc, "button", "取消");
+          cancelBtn.type = "button";
+          cancelBtn.addEventListener("click", (ev) => {
+            ev.stopPropagation();
+            cancel();
+          });
+          textarea.addEventListener("keydown", (ev) => {
+            if (ev.key === "Escape") {
+              ev.stopPropagation();
+              cancel();
+            } else if ((ev.ctrlKey || ev.metaKey) && ev.key === "Enter") {
+              ev.preventDefault();
+              commit();
+            }
+          });
+          textarea.addEventListener("click", (ev) => ev.stopPropagation());
+          btnRow.append(saveBtn, cancelBtn);
+          editorWrap.append(textarea, btnRow);
+          td.replaceChildren(editorWrap);
+          textarea.focus();
         });
         tr.append(td);
       }

@@ -1,16 +1,10 @@
 import {
-  createClaudeBridgeCompletion,
-  extractCodexAppServerThreadId,
-  extractCodexAppServerTurnId,
   getAntigravityRuntimeModelPref,
   getAntigravityThoughtLevelPref,
   getClaudeRuntimeModelPref,
   getCodexReasoningModePref,
   getCodexRuntimeModelPref,
   resolveCodexRuntimeModel,
-  resolveSharedCodexAppServerPath,
-  runCodexAppServerTurnOnCachedProcess,
-  waitForCodexAppServerTurnCompletion,
 } from "./host/agentHost";
 import { pluginStylesheetHref } from "./host/fsHost";
 import { noteReadyAnswer } from "./host/noteHost";
@@ -41,15 +35,9 @@ import {
   unregisterContextPanel,
   type RuntimeConversationSystem,
 } from "./host/panelHost";
-import {
-  formatReadingAgentError,
-  runAntigravityIsolatedTask,
-} from "./antigravityTask";
-import {
-  ISOLATED_NO_TOOLS_SYSTEM_PROMPT,
-  ISOLATED_READONLY_TOOLS_SYSTEM_PROMPT,
-  buildSelectionAskPrompt,
-} from "./prompts";
+import { formatReadingAgentError } from "./antigravityTask";
+import { readingAgentLabel, runHeadlessIsolatedTask } from "./isolatedTask";
+import { buildSelectionAskPrompt } from "./prompts";
 import type { PaperContextRef } from "../shared/types";
 import { getReadingAgentSystem, type ReadingAgentSystem } from "./featureFlags";
 import { getSetting } from "./providers";
@@ -85,13 +73,7 @@ function toConversationSystem(
   return system === "claude" ? "claude_code" : system;
 }
 
-export { formatReadingAgentError };
-
-export function readingAgentLabel(system = getReadingAgentSystem()): string {
-  if (system === "antigravity") return "Antigravity (ACP)";
-  if (system === "claude") return "Claude Code";
-  return "Codex";
-}
+export { formatReadingAgentError, readingAgentLabel };
 
 /** One persistent, inline chat bound to the selected local agent runtime. */
 export class EmbeddedAgent {
@@ -404,91 +386,15 @@ export class EmbeddedAgent {
 export async function runIsolatedTask(
   options: IsolatedTaskOptions,
 ): Promise<{ text: string; backend: string }> {
-  if (options.signal.aborted) throw new Error("已取消任务");
-  if (options.runner) {
-    const text = await options.runner(options.prompt, options.signal);
-    return { text, backend: "custom-runner" };
-  }
-  const system = options.system || getReadingAgentSystem();
-  const systemPrompt =
-    options.systemPrompt ||
-    (options.allowTools
-      ? ISOLATED_READONLY_TOOLS_SYSTEM_PROMPT
-      : ISOLATED_NO_TOOLS_SYSTEM_PROMPT);
-  if (system === "antigravity") {
-    return runAntigravityIsolatedTask({
-      prompt: options.prompt,
-      systemPrompt,
-      signal: options.signal,
-      timeoutMs: options.timeoutMs,
-    });
-  }
-  if (system === "claude") {
-    const complete = createClaudeBridgeCompletion();
-    const res = await complete(options.prompt, {
-      model: getClaudeRuntimeModelPref() || "sonnet",
-      reasoning: { provider: "anthropic", level: "low" },
-      systemMessages: [systemPrompt],
-      signal: options.signal,
-      timeoutMs: options.timeoutMs ?? 180000,
-    });
-    return { text: res.text, backend: "claude" };
-  }
-  const cwd =
-    options.cwd ||
-    resolveCodexNativeRuntimeCwd() ||
-    getSetting("agentProjectRoot", getSetting("vaultRoot")) ||
-    undefined;
-  const codexPath = resolveSharedCodexAppServerPath();
-  if (codexPath || system === "codex") {
-    const text = await runCodexAppServerTurnOnCachedProcess(
-      {
-        cacheKey: "reading-workspace-isolated",
-        options: { codexPath },
-        turnKey: `reading-workspace-isolated-${Date.now()}`,
-      },
-      async (proc) => {
-        const model = getCodexRuntimeModelPref();
-        const permissionExecution = await resolveCodexPermissionExecution({
-          proc,
-          cwd,
-        });
-        const result = await proc.sendRequest("thread/start", {
-          ...(model ? { model } : {}),
-          ephemeral: true,
-          ...permissionExecution.thread,
-          ...(cwd ? { cwd } : {}),
-          developerInstructions: systemPrompt,
-          config: options.allowTools
-            ? undefined
-            : {
-                project_doc_max_bytes: 0,
-                model_reasoning_effort: "low",
-                web_search: "disabled",
-              },
-        });
-        const threadId = extractCodexAppServerThreadId(result);
-        if (!threadId) throw new Error("后台 Codex 会话未建立");
-        return waitForCodexAppServerTurnCompletion({
-          proc,
-          threadId,
-          signal: options.signal,
-          interruptOnAbort: true,
-          timeoutMs: options.timeoutMs ?? 240000,
-          startTurn: async () =>
-            extractCodexAppServerTurnId(
-              await proc.sendRequest("turn/start", {
-                threadId,
-                input: [{ type: "text", text: options.prompt }],
-                effort: options.allowTools ? "medium" : "low",
-              }),
-            ),
-        });
-      },
-    );
-    return { text, backend: "codex" };
-  }
-  throw new Error(
-    `当前选择的后台运行时（${readingAgentLabel(system)}）尚未就绪，请在设置中配置本机路径或切换为 Codex / Antigravity。`,
-  );
+  return runHeadlessIsolatedTask({
+    ...options,
+    cwd: options.cwd || resolveCodexNativeRuntimeCwd() || undefined,
+    extraThreadParams: async (proc, cwd) => {
+      const permissionExecution = await resolveCodexPermissionExecution({
+        proc,
+        cwd,
+      });
+      return permissionExecution.thread;
+    },
+  });
 }

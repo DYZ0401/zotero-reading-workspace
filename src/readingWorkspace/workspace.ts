@@ -7,7 +7,7 @@ import type {
 import type { NativeAnnotationRecord } from "./annotationProjection";
 import { runClaimVerificationUI } from "./claimCheck";
 import { fingerprint, samePaper } from "./document";
-import { html } from "./dom";
+import { html, pickOpenFile, pickSaveFile } from "./dom";
 import { DraftController } from "./draftController";
 import { renderEvidenceMatrixWidget } from "./evidenceMatrix";
 import {
@@ -81,6 +81,79 @@ import type {
 import css from "./workspace.css";
 import { getNoteEditorInstance } from "./zoteroInternals";
 
+export type TaskSlot = "translation" | "analysis" | "draft" | "export";
+
+export interface NavEntry {
+  pageIndex: number;
+  top: number;
+  articleScrollTop: number;
+}
+
+/** Bounded browser-style Back/Forward navigation stack for long-paper jumps. */
+export class NavigationHistory<T> {
+  private backStack: T[] = [];
+  private forwardStack: T[] = [];
+
+  constructor(private readonly maxSize = 30) {}
+
+  get canBack(): boolean {
+    return this.backStack.length > 0;
+  }
+
+  get canForward(): boolean {
+    return this.forwardStack.length > 0;
+  }
+
+  peekBack(): T | undefined {
+    return this.backStack[this.backStack.length - 1];
+  }
+
+  push(entry: T): void {
+    this.backStack.push(entry);
+    if (this.backStack.length > this.maxSize) this.backStack.shift();
+    this.forwardStack = [];
+  }
+
+  back(current: T): T | undefined {
+    const prev = this.backStack.pop();
+    if (prev === undefined) return undefined;
+    this.forwardStack.push(current);
+    if (this.forwardStack.length > this.maxSize) this.forwardStack.shift();
+    return prev;
+  }
+
+  forward(current: T): T | undefined {
+    const next = this.forwardStack.pop();
+    if (next === undefined) return undefined;
+    this.backStack.push(current);
+    if (this.backStack.length > this.maxSize) this.backStack.shift();
+    return next;
+  }
+
+  clear(): void {
+    this.backStack = [];
+    this.forwardStack = [];
+  }
+}
+
+function inferTaskSlot(label: string): TaskSlot {
+  if (/翻译|精译|PDF2zh/.test(label)) return "translation";
+  if (/导出/.test(label)) return "export";
+  if (/草稿/.test(label)) return "draft";
+  return "analysis";
+}
+
+function isEditableKeyboardTarget(target: EventTarget | null): boolean {
+  const el = target as HTMLElement | null;
+  if (!el || typeof el.closest !== "function") return false;
+  const tag = (el.tagName || "").toUpperCase();
+  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return true;
+  if (el.isContentEditable) return true;
+  if (el.closest("note-editor, #llm-input, [contenteditable='true']"))
+    return true;
+  return false;
+}
+
 export { html } from "./dom";
 
 export class ReadingWorkspace {
@@ -104,9 +177,11 @@ export class ReadingWorkspace {
   private readingFormat: "article" | "original" = "article";
   private layoutPDFPosition?: { attachmentKey: string; view: PDFViewState };
   private formatPicker: HTMLSelectElement;
+  private variantPicker: HTMLSelectElement;
   private layoutRevision = 0;
   private topbar: HTMLElement;
   private paper?: PaperRef;
+  private matchedReferences: import("./referenceParser").ParsedReference[] = [];
   private relationWatcher?: { dispose(): void };
   private referencePreview: ReferencePreviewController;
   private symbolGlossary: SymbolGlossaryController;
@@ -131,10 +206,19 @@ export class ReadingWorkspace {
   private originalStyle: string | null;
   private document?: ReadingDocument;
   private tab = "read";
-  private job?: AbortController;
+  private jobs = new Map<
+    TaskSlot,
+    { controller: AbortController; label: string; cancelText: string }
+  >();
+  private navHistory = new NavigationHistory<NavEntry>(30);
+  private navBackPill!: HTMLElement;
+  private navBackBtn!: HTMLButtonElement;
+  private navFwdBtn!: HTMLButtonElement;
+  private statusTasksHost!: HTMLElement;
   private closed = false;
   private sync = true;
   private note?: Zotero.Item;
+  private draftIncludeAnnotations = false;
   private projects: ProjectState[] = [];
   private projectID = "default";
   private focusControl!: HTMLSelectElement;
@@ -144,8 +228,6 @@ export class ReadingWorkspace {
   > = {};
   private articleTranslation?: ArticleTranslation;
   private statusText: HTMLElement;
-  private taskAction: HTMLButtonElement;
-  private taskLabel = "取消";
   private uiCleanups: Array<() => void> = [];
   private choosingNote?: Promise<Zotero.Item | undefined>;
 
@@ -211,10 +293,39 @@ export class ReadingWorkspace {
           this.formatPicker.value as "article" | "original",
         ).catch((e) => this.error(e)),
     );
-    formatBar.append(this.formatPicker);
+    this.variantPicker = html(doc, "select");
+    this.variantPicker.setAttribute("aria-label", "版式译文版本");
+    this.variantPicker.hidden = true;
+    for (const [value, label] of [
+      ["mono", "纯译文"],
+      ["dual", "双语对照"],
+    ]) {
+      const option = html(doc, "option", label);
+      option.value = value;
+      this.variantPicker.append(option);
+    }
+    this.variantPicker.addEventListener("change", () => {
+      const v = this.variantPicker.value as "mono" | "dual";
+      const target = this.translationController.existingLayoutPDF(undefined, v);
+      if (target) {
+        void this.layoutView.open(target).catch((e) => this.error(e));
+      }
+    });
+    formatBar.append(this.formatPicker, this.variantPicker);
     this.layoutHost = html(doc, "div", undefined, "rw-layout-pdf-host");
     this.layoutHost.dataset.active = "false";
-    this.translatedPane.append(formatBar, this.translatedHost, this.layoutHost);
+    this.navBackPill = html(doc, "div", undefined, "rw-nav-back-pill");
+    this.navBackPill.hidden = true;
+    this.navBackBtn = this.button("← 返回", () => this.navigateBack());
+    this.navFwdBtn = this.button("→", () => this.navigateForward());
+    this.navFwdBtn.title = "前进（Alt+→）";
+    this.navBackPill.append(this.navBackBtn, this.navFwdBtn);
+    this.translatedPane.append(
+      formatBar,
+      this.translatedHost,
+      this.layoutHost,
+      this.navBackPill,
+    );
     this.shell.append(this.translatedPane);
 
     this.tabs = html(doc, "nav", undefined, "rw-tabs");
@@ -230,9 +341,8 @@ export class ReadingWorkspace {
     this.status = html(doc, "div", undefined, "rw-status");
     this.status.setAttribute("role", "status");
     this.statusText = html(doc, "span", "正在准备图文内容…");
-    this.taskAction = this.button("暂停", () => this.job?.abort());
-    this.taskAction.hidden = true;
-    this.status.append(this.statusText, this.taskAction);
+    this.statusTasksHost = html(doc, "span", undefined, "rw-status-tasks");
+    this.status.append(this.statusText, this.statusTasksHost);
     this.shell.append(this.status);
 
     this.articleView = new TranslationPane(
@@ -316,6 +426,7 @@ export class ReadingWorkspace {
       isClosed: () => this.closed,
       getPaper: () => this.paper,
       getProject: () => this.project(),
+      getSavedAnnotations: () => this.savedAnnotations,
       getAskSnapshot: () => this.selectionController.getAskSnapshot(),
       setTab: (tab) => {
         this.tab = tab;
@@ -336,13 +447,21 @@ export class ReadingWorkspace {
       this.figureTranslation.crop(this.document!, block);
     this.articleView.onSaveView = () => void this.remember();
     this.articleView.onSelectionClear = () => this.clearSelection();
+    this.articleView.onBeforeProgrammaticJump = () => this.recordNavPoint();
     this.articleView.onAnnotationCommentChange = () =>
       this.selectionController.handleAnnotationCommentChange();
     this.referencePreview = new ReferencePreviewController({
       host: this.panel,
+      libraryID: this.attachment.libraryID,
       cropBlock: (block) => this.figureTranslation.crop(this.document!, block),
-      jumpToBlock: (block) =>
-        void this.articleView.reveal(block.unitIds || [block.blockId], true),
+      jumpToBlock: (block) => {
+        this.recordNavPoint();
+        void this.articleView.reveal(block.unitIds || [block.blockId], true);
+      },
+      jumpToUnit: (unitId) => {
+        this.recordNavPoint();
+        void this.articleView.reveal([unitId], true);
+      },
       selectLibraryItem: (key) => {
         const matched = Zotero.Items.getByLibraryAndKey(
           this.attachment.libraryID,
@@ -351,15 +470,27 @@ export class ReadingWorkspace {
         if (matched)
           (Zotero.getActiveZoteroPane() as any).selectItem(matched.id);
       },
+      openNoteItem: (key) => {
+        const matched = Zotero.Items.getByLibraryAndKey(
+          this.attachment.libraryID,
+          key,
+        );
+        if (matched && matched.isNote?.()) {
+          this.note = matched;
+          this.tab = "note";
+          this.render();
+        }
+      },
     });
     this.symbolGlossary = new SymbolGlossaryController(
       this.panel,
       (blockId, pageIndex) => {
+        this.recordNavPoint();
         if (blockId) void this.articleView.reveal([blockId], true);
         else if (pageIndex !== undefined)
           this.adapter.scrollToViewport(pageIndex, 0, true);
       },
-      (title, work) => this.run(title, work),
+      (title, work) => this.run(title, work, "analysis"),
     );
     this.symbolGlossary.onDrawerChange = () => this.syncToolbarActiveStates();
     this.regionCapture = new RegionCaptureController({
@@ -368,7 +499,10 @@ export class ReadingWorkspace {
       say: (m, err) => this.say(m, err),
       askWithImage: (dataUrl, prompt) => this.askWithImage(dataUrl, prompt),
       ensureNote: () => this.ensureNote(),
-      runTask: (title, work) => this.run(title, work),
+      runTask: (title, work) => this.run(title, work, "analysis"),
+      pinToPiP: (title, dataUrl, pageIndex) => {
+        this.referencePreview.pinCustomImage(title, dataUrl, pageIndex);
+      },
       refreshNotesTab: () => {
         if (this.tab === "note") this.render();
       },
@@ -436,6 +570,9 @@ export class ReadingWorkspace {
     this.uiCleanups.push(() =>
       doc.removeEventListener("pointerdown", closeMenus),
     );
+    const onShortcut = (e: KeyboardEvent) => this.handleKeyboardShortcut(e);
+    doc.addEventListener("keydown", onShortcut);
+    this.uiCleanups.push(() => doc.removeEventListener("keydown", onShortcut));
     this.applyFeatureVisibility();
     this.render();
     this.ready = this.initialize();
@@ -798,6 +935,7 @@ export class ReadingWorkspace {
       const saved = view as any;
       this.layoutPDFPosition = saved?.layoutPDFPosition;
       if (saved?.fontSize) await this.articleView.setFontSize(saved.fontSize);
+      if (saved?.interleaved) this.articleView.setInterleaved(true, false);
       if (saved?.articlePosition)
         this.articleView.restorePosition(saved.articlePosition);
       if (saved?.readingFormat === "original")
@@ -838,8 +976,13 @@ export class ReadingWorkspace {
     this.layoutView.suspend(format !== "original" || this.pdfFocus !== "both");
     try {
       if (format === "original") {
+        const avail = this.translationController.availableLayoutPDFs();
+        const hasBoth = Boolean(avail.mono && avail.dual);
+        this.variantPicker.hidden = !hasBoth;
         const item = this.translationController.existingLayoutPDF();
         if (item) {
+          this.variantPicker.value =
+            avail.dual?.id === item.id ? "dual" : "mono";
           await this.layoutView.open(item);
           if (this.layoutPDFPosition?.attachmentKey === item.key)
             await this.layoutView.restorePosition(this.layoutPDFPosition.view);
@@ -851,6 +994,8 @@ export class ReadingWorkspace {
           );
           this.say("在此生成 PDF2zh 版式译文；已有图文译文保留。");
         }
+      } else {
+        this.variantPicker.hidden = true;
       }
     } finally {
       await Promise.all([
@@ -949,11 +1094,156 @@ export class ReadingWorkspace {
     return b;
   }
 
+  private recordNavPoint(): void {
+    if (!isFeatureEnabled("bilingualReading")) return;
+    const view = this.adapter.viewport();
+    const entry: NavEntry = {
+      pageIndex: view?.pageIndex ?? this.adapter.currentPage ?? 0,
+      top: view?.top ?? 0,
+      articleScrollTop: this.articleView.scroller.scrollTop,
+    };
+    const prev = this.navHistory.peekBack();
+    if (
+      prev &&
+      prev.pageIndex === entry.pageIndex &&
+      Math.abs(prev.articleScrollTop - entry.articleScrollTop) < 30
+    ) {
+      return;
+    }
+    this.navHistory.push(entry);
+    this.syncNavBackPill();
+  }
+
+  private navigateBack(): void {
+    const view = this.adapter.viewport();
+    const current: NavEntry = {
+      pageIndex: view?.pageIndex ?? this.adapter.currentPage ?? 0,
+      top: view?.top ?? 0,
+      articleScrollTop: this.articleView.scroller.scrollTop,
+    };
+    const target = this.navHistory.back(current);
+    if (!target) return;
+    this.articleView.scroller.scrollTop = target.articleScrollTop;
+    this.adapter.scrollToViewport(target.pageIndex, target.top, false);
+    this.syncNavBackPill();
+  }
+
+  private navigateForward(): void {
+    const view = this.adapter.viewport();
+    const current: NavEntry = {
+      pageIndex: view?.pageIndex ?? this.adapter.currentPage ?? 0,
+      top: view?.top ?? 0,
+      articleScrollTop: this.articleView.scroller.scrollTop,
+    };
+    const target = this.navHistory.forward(current);
+    if (!target) return;
+    this.articleView.scroller.scrollTop = target.articleScrollTop;
+    this.adapter.scrollToViewport(target.pageIndex, target.top, false);
+    this.syncNavBackPill();
+  }
+
+  private syncNavBackPill(): void {
+    if (!this.navBackPill) return;
+    const back = this.navHistory.peekBack();
+    this.navBackPill.hidden =
+      !isFeatureEnabled("bilingualReading") ||
+      (!back && !this.navHistory.canForward);
+    if (back) {
+      this.navBackBtn.textContent = `← 返回 p.${back.pageIndex + 1}`;
+      this.navBackBtn.hidden = false;
+      this.navBackBtn.title = `返回第 ${back.pageIndex + 1} 页（Alt+←）`;
+    } else {
+      this.navBackBtn.hidden = true;
+    }
+    this.navFwdBtn.hidden = !this.navHistory.canForward;
+  }
+
+  private handleKeyboardShortcut(e: KeyboardEvent): void {
+    if (this.closed || e.defaultPrevented) return;
+    if (isEditableKeyboardTarget(e.target)) return;
+    const mod = e.ctrlKey || e.metaKey;
+    if (
+      mod &&
+      e.shiftKey &&
+      !e.altKey &&
+      e.key.toLowerCase() === "f" &&
+      isFeatureEnabled("bilingualReading") &&
+      this.readingFormat === "article"
+    ) {
+      e.preventDefault();
+      this.articleView.openSearch();
+      return;
+    }
+    if (!e.altKey || mod) return;
+    if (e.key === "ArrowLeft" && isFeatureEnabled("bilingualReading")) {
+      if (this.navHistory.canBack) {
+        e.preventDefault();
+        this.navigateBack();
+      }
+    } else if (e.key === "ArrowRight" && isFeatureEnabled("bilingualReading")) {
+      if (this.navHistory.canForward) {
+        e.preventDefault();
+        this.navigateForward();
+      }
+    } else if (
+      e.key.toLowerCase() === "s" &&
+      isFeatureEnabled("symbolGlossary")
+    ) {
+      e.preventDefault();
+      this.symbolGlossary.toggleDrawer();
+    } else if (
+      e.key.toLowerCase() === "c" &&
+      isFeatureEnabled("regionCaptureAsk")
+    ) {
+      e.preventDefault();
+      this.regionCapture.toggle();
+    } else if (
+      (e.key === "[" || e.key === "]") &&
+      isFeatureEnabled("readingQueue")
+    ) {
+      const papers = this.project()?.papers || [];
+      if (!papers.length || !this.paper) return;
+      const idx = papers.findIndex((p) => p.itemKey === this.paper!.itemKey);
+      const nextIdx = e.key === "[" ? idx - 1 : idx + 1;
+      const targetRef = papers[nextIdx];
+      if (!targetRef) return;
+      const item = Zotero.Items.getByLibraryAndKey(
+        this.attachment.libraryID,
+        targetRef.itemKey,
+      );
+      if (item) {
+        e.preventDefault();
+        void (Zotero as any).LLMForZotero.api.readingWorkspace.open(item);
+      }
+    }
+  }
+
+  private renderStatusTasks(): void {
+    if (!this.statusTasksHost || this.closed) return;
+    this.statusTasksHost.replaceChildren();
+    const doc = this.panel.ownerDocument;
+    for (const [slot, info] of this.jobs) {
+      const btn = html(
+        doc,
+        "button",
+        this.jobs.size > 1
+          ? `${info.cancelText}(${info.label.slice(0, 4)})`
+          : info.cancelText,
+        "rw-task-cancel-chip",
+      );
+      btn.type = "button";
+      btn.title = `停止任务：${info.label}`;
+      btn.addEventListener("click", () => {
+        this.jobs.get(slot)?.controller.abort();
+      });
+      this.statusTasksHost.append(btn);
+    }
+  }
+
   private say(message: string, error = false): void {
     if (this.closed) return;
     this.statusText.textContent = message;
-    this.taskAction.hidden = !this.job;
-    this.taskAction.textContent = this.taskLabel;
+    this.renderStatusTasks();
     this.status.dataset.error = String(error);
   }
 
@@ -964,29 +1254,32 @@ export class ReadingWorkspace {
   private async run(
     label: string,
     work: (signal: AbortSignal) => Promise<void>,
+    slotOverride?: TaskSlot,
   ): Promise<void> {
-    if (this.job) {
-      this.say("已有任务正在运行，请等待完成或取消当前任务。");
+    const slot = slotOverride || inferTaskSlot(label);
+    if (this.jobs.has(slot)) {
+      this.say("当前同类任务正在运行，请等待完成或取消该任务。");
       return;
     }
-    const Abort = (this.panel.ownerDocument.defaultView as any).AbortController;
-    const job = new Abort();
-    this.job = job;
-    this.taskLabel = /翻译|精译|PDF2zh/.test(label)
-      ? "暂停"
-      : /草稿/.test(label)
-        ? "取消生成"
-        : "取消";
+    const AbortCtor =
+      (this.panel.ownerDocument.defaultView as any)?.AbortController ||
+      globalThis.AbortController;
+    const controller = new AbortCtor() as AbortController;
+    const cancelText =
+      slot === "translation" ? "暂停" : slot === "draft" ? "取消生成" : "取消";
+    this.jobs.set(slot, { controller, label, cancelText });
     this.say(label);
     try {
-      await work(job.signal);
+      await work(controller.signal);
     } catch (e) {
-      if (job.signal.aborted)
-        this.say(/导出/.test(label) ? "已取消导出" : "已暂停当前任务");
+      if (controller.signal.aborted)
+        this.say(slot === "export" ? "已取消导出" : "已暂停当前任务");
       else this.error(e);
     } finally {
-      if (this.job === job) this.job = undefined;
-      this.taskAction.hidden = true;
+      if (this.jobs.get(slot)?.controller === controller) {
+        this.jobs.delete(slot);
+      }
+      this.renderStatusTasks();
     }
   }
 
@@ -1019,6 +1312,7 @@ export class ReadingWorkspace {
 
   private hydrateReadingHelpers(doc: ReadingDocument): void {
     const rawRefs = parseDocumentReferences(doc);
+    this.matchedReferences = rawRefs;
     this.referencePreview.setContext(doc, rawRefs);
     void matchReferencesInLibrary(
       rawRefs,
@@ -1026,6 +1320,7 @@ export class ReadingWorkspace {
       (this.attachment.parentItem || this.attachment).key,
     ).then((matched) => {
       if (!this.closed && this.document === doc) {
+        this.matchedReferences = matched;
         this.referencePreview.setContext(doc, matched);
       }
     });
@@ -1045,6 +1340,7 @@ export class ReadingWorkspace {
         scrollMode: this.articleView.mode,
         articlePosition: this.articleView.savePosition(),
         fontSize: this.articleView.fontSize,
+        interleaved: this.articleView.isInterleaved,
         readingFormat: this.readingFormat,
         layoutPDFPosition:
           this.readingFormat === "original" &&
@@ -1234,8 +1530,8 @@ export class ReadingWorkspace {
     return this.draftController.saveLatestAnswer();
   }
 
-  private generate(): Promise<void> {
-    return this.draftController.generate();
+  private generate(includeAnnotations = false): Promise<void> {
+    return this.draftController.generate(includeAnnotations);
   }
 
   private renderNotes(): void {
@@ -1260,8 +1556,17 @@ export class ReadingWorkspace {
       },
       remember: () => this.remember(),
       render: () => this.render(),
-      generateDraft: () => this.generate(),
+      generateDraft: (includeAnnotations) => this.generate(includeAnnotations),
       saveLatestAnswer: () => this.saveLatestAnswer(),
+      savedAnnotations: this.savedAnnotations,
+      draftIncludeAnnotations: this.draftIncludeAnnotations,
+      setDraftIncludeAnnotations: (value) => {
+        this.draftIncludeAnnotations = value;
+      },
+      jumpToPage: (pageIndex) => {
+        this.recordNavPoint();
+        this.adapter.scrollToViewport(pageIndex, 0, true);
+      },
       verifyClaimInNote: (note, editor) =>
         runClaimVerificationUI({
           doc: this.panel.ownerDocument,
@@ -1270,9 +1575,13 @@ export class ReadingWorkspace {
           note,
           editor,
           readingDoc: this.document,
-          runTask: (t, w) => this.run(t, w),
+          articleTranslation: this.articleTranslation,
+          runTask: (t, w) => this.run(t, w, "analysis"),
           say: (m, e) => this.say(m, e),
-          jumpToUnit: (id) => this.articleView.scrollToUnit(id),
+          jumpToUnit: (id) => {
+            this.recordNavPoint();
+            this.articleView.scrollToUnit(id);
+          },
           button: (l, fn) => this.button(l, fn),
         }),
       generateMeetingOutline: (note) =>
@@ -1347,14 +1656,30 @@ export class ReadingWorkspace {
           project,
           say: (m, err) => this.say(m, err),
           button: (l, fn) => this.button(l, fn),
-          run: (t, w) => this.run(t, w),
+          run: (t, w) => this.run(t, w, "analysis"),
           copyText: (t) => copyTextToClipboard(this.panel, t),
+          onJumpToPaperPage: (itemKey, pageIndex) => {
+            if (itemKey === this.paper?.itemKey) {
+              this.recordNavPoint();
+              this.adapter.scrollToViewport(pageIndex, 0, true);
+              return;
+            }
+            const item = Zotero.Items.getByLibraryAndKey(
+              this.attachment.libraryID,
+              itemKey,
+            );
+            if (item) {
+              void (Zotero as any).LLMForZotero.api.readingWorkspace.open(item);
+            }
+          },
         });
       },
       renderPaperStageBadge: (ref) =>
         isFeatureEnabled("readingQueue")
           ? stageLabel(getPaperReadingStage(this.readingQueue, ref.itemKey))
           : "",
+      matchedReferences: this.matchedReferences,
+      startCrossPaperChat: () => this.draftController.startCrossPaperChat(),
     });
   }
 
@@ -1373,16 +1698,43 @@ export class ReadingWorkspace {
       exportPortable: async () => {
         if (!this.paper) throw new Error("论文尚未加载，请稍候。");
         const bundleJson = await exportPortableBundle(this.paper.libraryURI);
+        const picked = await pickSaveFile(doc.defaultView, {
+          title: "导出便携配置包 JSON",
+          filterTitle: "便携配置 JSON",
+          filterPattern: "*.json",
+          defaultExtension: "json",
+          defaultString: "reading-workspace-config.json",
+        });
+        if (picked) {
+          await (Zotero.File as any).putContentsAsync(picked.file, bundleJson);
+          this.say(
+            `便携配置包（已剔除密钥与本地隐私路径）已保存${picked.path ? `：${picked.path}` : ""}。`,
+          );
+          return;
+        }
         await copyTextToClipboard(this.panel, bundleJson);
         this.say("便携配置包（已剔除密钥与本地隐私路径）已复制到剪贴板。");
       },
       importPortable: async () => {
         if (!this.paper) throw new Error("论文尚未加载，请稍候。");
-        const raw = doc.defaultView?.prompt?.(
-          "请粘贴便携配置包 JSON 内容：",
-          "",
-        );
-        if (!raw?.trim()) return;
+        let raw = "";
+        const picked = await pickOpenFile(doc.defaultView, {
+          title: "导入便携配置包 JSON",
+          filterTitle: "便携配置 JSON",
+          filterPattern: "*.json",
+        });
+        if (picked) {
+          raw = String(
+            (await (Zotero.File as any).getContentsAsync(picked.file)) || "",
+          );
+        } else {
+          raw =
+            doc.defaultView?.prompt?.(
+              "当前环境不支持文件选择器，请粘贴便携配置包 JSON 内容：",
+              "",
+            ) || "";
+        }
+        if (!raw.trim()) return;
         const summary = await importPortableBundle(raw, this.paper.libraryURI);
         this.projects = await loadProjects(this.paper.libraryURI);
         this.readingQueue = await loadReadingQueue(this.paper.libraryURI);
@@ -1398,7 +1750,8 @@ export class ReadingWorkspace {
   dispose(): void {
     if (this.closed) return;
     this.closed = true;
-    this.job?.abort();
+    for (const info of this.jobs.values()) info.controller.abort();
+    this.jobs.clear();
     this.uiCleanups.splice(0).forEach((fn) => fn());
     void this.remember();
     this.layout.dispose();

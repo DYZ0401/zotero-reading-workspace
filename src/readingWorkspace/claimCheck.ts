@@ -1,9 +1,12 @@
 import { runIsolatedTask } from "./agentBridge";
 import { html } from "./dom";
-import { buildClaimCheckPrompt } from "./prompts";
+import {
+  buildClaimCheckPrompt,
+  buildClaimQueryExpansionPrompt,
+} from "./prompts";
 import { appendAnswer, pdfURI } from "./notes";
 import { renderSafeMarkdown } from "./render";
-import type { ReadingDocument, ReadingUnit } from "./types";
+import type { ArticleTranslation, ReadingDocument } from "./types";
 import { getNoteEditorView } from "./zoteroInternals";
 
 export interface EvidencePassage {
@@ -21,31 +24,82 @@ export interface ClaimVerificationResult {
   passages: EvidencePassage[];
 }
 
+const STOPWORDS = new Set([
+  "the",
+  "and",
+  "for",
+  "that",
+  "with",
+  "this",
+  "from",
+  "are",
+  "was",
+  "were",
+  "have",
+  "has",
+  "had",
+  "not",
+  "but",
+  "our",
+  "their",
+  "they",
+  "into",
+  "than",
+  "then",
+  "when",
+  "where",
+  "which",
+  "while",
+  "about",
+  "also",
+  "can",
+  "may",
+  "本文",
+  "我们",
+  "他们",
+  "方法",
+  "实验",
+  "结果",
+  "进行",
+  "以及",
+  "通过",
+  "可以",
+  "使用",
+  "表明",
+]);
+
 function tokenize(text: string): string[] {
   const words = text
     .toLowerCase()
     .replace(/[^\p{L}\p{N}]+/gu, " ")
     .split(/\s+/)
-    .filter((w) => w.length >= 2);
+    .filter((w) => w.length >= 2 && !STOPWORDS.has(w));
   // Also include 2-char CJK bi-grams for Chinese claims.
   const cjk = text.match(/[\u4e00-\u9fa5]{2,}/g) || [];
   const bigrams: string[] = [];
   for (const run of cjk) {
     for (let i = 0; i < run.length - 1; i++) {
-      bigrams.push(run.slice(i, i + 2));
+      const bg = run.slice(i, i + 2);
+      if (!STOPWORDS.has(bg)) bigrams.push(bg);
     }
   }
   return [...new Set([...words, ...bigrams])];
 }
 
-/** Deterministic lexical/BM25-style passage finder ranking local paper units against a claim. */
+function extractNumbers(text: string): string[] {
+  return Array.from(text.matchAll(/\d+(?:\.\d+)?/g), (m) => m[0]);
+}
+
+/** IDF-weighted bilingual passage finder ranking English source + cached Chinese translation. */
 export function findEvidenceUnits(
   doc: ReadingDocument,
   claim: string,
   topK = 5,
+  translation?: ArticleTranslation,
 ): EvidencePassage[] {
   const queryTokens = tokenize(claim);
   if (!queryTokens.length) return [];
+  const queryNumbers = extractNumbers(claim);
 
   const units = doc.units?.length
     ? doc.units
@@ -56,24 +110,63 @@ export function findEvidenceUnits(
         locations: b.locations,
       }));
 
-  const scored: EvidencePassage[] = [];
-  for (const u of units) {
-    const q = u.quote.trim();
-    if (q.length < 15) continue;
-    const lower = q.toLowerCase();
-    let hits = 0;
-    for (const tok of queryTokens) {
-      if (lower.includes(tok)) hits++;
+  const prepared = units
+    .map((u) => {
+      const en = u.quote.trim();
+      const trRow = translation?.rows?.[u.blockId];
+      const zh =
+        trRow?.status === "complete" && trRow.text ? trRow.text.trim() : "";
+      if (en.length < 15 && zh.length < 8) return null;
+      return {
+        unit: u,
+        enLower: en.toLowerCase(),
+        zhLower: zh.toLowerCase(),
+      };
+    })
+    .filter((x): x is NonNullable<typeof x> => Boolean(x));
+
+  if (!prepared.length) return [];
+
+  // Compute true IDF across the paper's units so ubiquitous terms are downweighted.
+  const docCount = prepared.length;
+  const idf = new Map<string, number>();
+  let totalQueryWeight = 0;
+  for (const tok of queryTokens) {
+    let df = 0;
+    for (const p of prepared) {
+      if (p.enLower.includes(tok) || (p.zhLower && p.zhLower.includes(tok))) {
+        df++;
+      }
     }
-    if (!hits) continue;
-    // Penalize ultra-short or ultra-long blocks gently
-    const lenNorm = 1 + Math.log1p(Math.max(1, q.length / 80));
-    const score = hits / (queryTokens.length * lenNorm);
+    const weight = Math.log((docCount + 1) / (df + 1)) + 1;
+    idf.set(tok, weight);
+    totalQueryWeight += weight;
+  }
+
+  const scored: EvidencePassage[] = [];
+  for (const p of prepared) {
+    let enWeight = 0;
+    let zhWeight = 0;
+    for (const tok of queryTokens) {
+      const w = idf.get(tok) || 1;
+      if (p.enLower.includes(tok)) enWeight += w;
+      if (p.zhLower && p.zhLower.includes(tok)) zhWeight += w;
+    }
+    const bestWeight = Math.max(enWeight, zhWeight);
+    if (bestWeight <= 0) continue;
+    let numBonus = 0;
+    for (const num of queryNumbers) {
+      if (p.enLower.includes(num) || p.zhLower.includes(num)) numBonus += 0.08;
+    }
+    const lenNorm =
+      1 + Math.log1p(Math.max(1, p.unit.quote.trim().length / 100));
+    const score =
+      (bestWeight / Math.max(1, totalQueryWeight) + numBonus) / lenNorm;
     scored.push({
-      unitId: u.blockId,
-      blockId: u.parentId || u.blockId,
-      quote: q,
-      pageIndex: u.locations[0]?.pageIndex ?? 0,
+      unitId: p.unit.blockId,
+      blockId: p.unit.parentId || p.unit.blockId,
+      quote: p.unit.quote.trim(),
+      pageIndex: p.unit.locations[0]?.pageIndex ?? 0,
       score,
     });
   }
@@ -168,6 +261,7 @@ export async function runClaimVerificationUI(opts: {
   note: Zotero.Item;
   editor: HTMLElement;
   readingDoc?: ReadingDocument;
+  articleTranslation?: ArticleTranslation;
   runTask: (
     title: string,
     work: (signal: AbortSignal) => Promise<void>,
@@ -192,8 +286,44 @@ export async function runClaimVerificationUI(opts: {
   }
   if (!claim) return;
 
-  const passages = findEvidenceUnits(opts.readingDoc, claim, 5);
   await opts.runTask("正在检索与核验论断证据…", async (signal) => {
+    let passages = findEvidenceUnits(
+      opts.readingDoc!,
+      claim,
+      5,
+      opts.articleTranslation,
+    );
+    // Cross-lingual fallback: expand a Chinese claim into English keywords if local recall is weak.
+    if (
+      /[\u4e00-\u9fa5]/.test(claim) &&
+      (!passages.length || passages[0].score < 0.12)
+    ) {
+      try {
+        const exp = await runIsolatedTask({
+          prompt: buildClaimQueryExpansionPrompt(claim),
+          signal,
+          allowTools: false,
+          timeoutMs: 25000,
+        });
+        const keywords = exp.text.replace(/[\r\n]+/g, " ").trim();
+        if (keywords) {
+          const expanded = findEvidenceUnits(
+            opts.readingDoc!,
+            `${claim} ${keywords}`,
+            5,
+            opts.articleTranslation,
+          );
+          if (
+            expanded.length > passages.length ||
+            (expanded[0]?.score || 0) > (passages[0]?.score || 0)
+          ) {
+            passages = expanded;
+          }
+        }
+      } catch {
+        if (signal.aborted) throw new Error("已取消任务");
+      }
+    }
     const result = await verifyClaimWithAI(
       opts.readingDoc!,
       claim,

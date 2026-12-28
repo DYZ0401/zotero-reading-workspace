@@ -1,4 +1,5 @@
 import type { PaperContextRef } from "../shared/types";
+import type { NativeAnnotationRecord } from "./annotationProjection";
 import {
   EmbeddedAgent,
   readingAgentLabel,
@@ -31,6 +32,7 @@ export interface DraftControllerContext {
   isClosed: () => boolean;
   getPaper: () => PaperRef | undefined;
   getProject: () => ProjectState | undefined;
+  getSavedAnnotations?: () => readonly NativeAnnotationRecord[];
   getAskSnapshot: () => {
     source?: SourceBlock;
     side: PDFSide;
@@ -226,7 +228,22 @@ export class DraftController {
     this.ctx.say(`问答已添加到「${noteDestinationTitle(note)}」`);
   }
 
-  async generate(): Promise<void> {
+  async startCrossPaperChat(): Promise<void> {
+    const chat = await this.openChat();
+    const project = this.ctx.getProject();
+    const refs = await this.projectReferences();
+    chat.setReferences(refs);
+    const title = project?.title || "当前研究项目";
+    await chat
+      .draft(
+        `请基于项目「${title}」已关联的 ${refs.length} 篇论文，横向对比它们的研究问题、核心方法、关键实验指标与局限性（附来源论文与页码证据）。`,
+      )
+      .catch(() => {
+        /* Preserve any existing unsent user draft */
+      });
+  }
+
+  async generate(includeAnnotations = false): Promise<void> {
     const note = await this.ctx.ensureNote();
     if (!note) {
       this.ctx.say("已取消生成");
@@ -237,9 +254,13 @@ export class DraftController {
       `${readingAgentLabel()} 正在阅读原文并生成草稿…`,
       async (signal) => {
         const source = await resolvePaper(this.ctx.attachment);
+        const annotations = includeAnnotations
+          ? this.ctx.getSavedAnnotations?.()
+          : undefined;
         const bundle = await workflowPrompt(
           this.ctx.attachment,
           this.ctx.getProject()?.glossary || "",
+          annotations,
         );
         const chat = await this.ctx.askInSidebar(bundle.prompt, []);
         this.chat = chat;

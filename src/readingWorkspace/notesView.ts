@@ -1,3 +1,4 @@
+import type { NativeAnnotationRecord } from "./annotationProjection";
 import {
   chooseNoteDestination,
   noteDestinationScope,
@@ -10,14 +11,75 @@ import { exportMarkdown, exportWord } from "./exporting";
 import { isFeatureEnabled } from "./featureFlags";
 import { setNativeNoteMode } from "./noteMarkdown";
 import {
+  appendAnswer,
   createWorkspaceNote,
   nativeNoteEditor,
   openNote,
+  pdfURI,
   renameWorkspaceNote,
   toggleMarkdown,
 } from "./notes";
 import { saveProjects } from "./store";
 import type { PaperRef, ProjectState } from "./types";
+
+const COLOR_NAMES: Record<string, string> = {
+  "#ffd400": "黄色",
+  "#ff6666": "红色",
+  "#5fb236": "绿色",
+  "#2ea8e5": "蓝色",
+  "#a28ae5": "紫色",
+  "#e56eee": "粉色",
+  "#f19837": "橙色",
+  "#aaaaaa": "灰色",
+};
+
+function annotationPageIndex(position: unknown): number | undefined {
+  try {
+    const pos = typeof position === "string" ? JSON.parse(position) : position;
+    const p = Number((pos as any)?.pageIndex);
+    return Number.isInteger(p) && p >= 0 ? p : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function formatAnnotationsMarkdown(
+  annotations: readonly NativeAnnotationRecord[],
+  attachment: Zotero.Item,
+  colorFilter?: string,
+): string {
+  const groups = new Map<string, NativeAnnotationRecord[]>();
+  for (const a of annotations) {
+    if (a.deleted) continue;
+    const color = String(a.color || "#ffd400").toLowerCase();
+    if (colorFilter && color !== colorFilter.toLowerCase()) continue;
+    if (!a.text?.trim() && !a.comment?.trim() && a.type !== "image") continue;
+    const list = groups.get(color) || [];
+    list.push(a);
+    groups.set(color, list);
+  }
+  if (!groups.size) return "";
+  const lines: string[] = ["## PDF 标注按颜色汇总", ""];
+  for (const [color, items] of groups) {
+    lines.push(`### ${COLOR_NAMES[color] || color}（${items.length} 条）`);
+    for (const a of items) {
+      const page = annotationPageIndex(a.position);
+      const link =
+        page !== undefined
+          ? ` ([p.${page + 1}](${pdfURI(attachment, page)}))`
+          : "";
+      const body = a.text?.trim()
+        ? `“${a.text.replace(/\s+/g, " ").trim()}”`
+        : "[区域标注]";
+      lines.push(`- ${body}${link}`);
+      if (a.comment?.trim()) {
+        lines.push(`  - 批注：${a.comment.replace(/\s+/g, " ").trim()}`);
+      }
+    }
+    lines.push("");
+  }
+  return lines.join("\n").trim();
+}
 
 export interface NotesViewContext {
   doc: Document;
@@ -44,8 +106,12 @@ export interface NotesViewContext {
   setNote: (note: Zotero.Item | undefined) => void;
   remember: () => Promise<void>;
   render: () => void;
-  generateDraft: () => Promise<void>;
+  generateDraft: (includeAnnotations?: boolean) => Promise<void>;
   saveLatestAnswer: () => Promise<void>;
+  savedAnnotations?: readonly NativeAnnotationRecord[];
+  draftIncludeAnnotations?: boolean;
+  setDraftIncludeAnnotations?: (value: boolean) => void;
+  jumpToPage?: (pageIndex: number) => void;
   verifyClaimInNote?: (note: Zotero.Item, editor: HTMLElement) => Promise<void>;
   generateMeetingOutline?: (note?: Zotero.Item) => Promise<void>;
   openPhrasebankDrawer?: (note?: Zotero.Item, editor?: HTMLElement) => void;
@@ -213,7 +279,9 @@ export function renderNotesView(ctx: NotesViewContext): void {
     exportMenu.querySelector(".rw-menu-items")!.append(layout);
 
     tools.append(
-      ctx.button("生成精读草稿", () => ctx.generateDraft()),
+      ctx.button("生成精读草稿", () =>
+        ctx.generateDraft(Boolean(ctx.draftIncludeAnnotations)),
+      ),
       exportMenu,
       menuDetails(
         doc,
@@ -275,6 +343,132 @@ export function renderNotesView(ctx: NotesViewContext): void {
   // Writing & Verification Accelerators Bar (gated by feature flags)
   const researchBar = html(doc, "div", undefined, "rw-note-research-bar");
   let hasExtraActions = false;
+  if (
+    ctx.note &&
+    isFeatureEnabled("linkedAnnotations") &&
+    ctx.savedAnnotations?.length &&
+    ctx.setDraftIncludeAnnotations
+  ) {
+    hasExtraActions = true;
+    const optLabel = html(doc, "label", undefined, "rw-inline-check");
+    optLabel.title =
+      "默认关闭；勾选后生成精读草稿会把当前 PDF 高亮与批注作为只读重点提示传给 Agent（不会代写个人记录）";
+    const cb = html(doc, "input") as HTMLInputElement;
+    cb.type = "checkbox";
+    cb.checked = Boolean(ctx.draftIncludeAnnotations);
+    cb.addEventListener("change", () =>
+      ctx.setDraftIncludeAnnotations?.(cb.checked),
+    );
+    optLabel.append(cb, doc.createTextNode("草稿附带我的标注"));
+    researchBar.append(optLabel);
+  }
+  if (
+    ctx.note &&
+    isFeatureEnabled("linkedAnnotations") &&
+    ctx.savedAnnotations?.length
+  ) {
+    hasExtraActions = true;
+    researchBar.append(
+      ctx.button("标注汇总", () => {
+        const existing = content.querySelector(".rw-ann-summary");
+        if (existing) {
+          existing.remove();
+          return;
+        }
+        const activeNote = ctx.note!;
+        const annotations = (ctx.savedAnnotations || []).filter(
+          (a) => !a.deleted,
+        );
+        let colorFilter = "";
+        const card = html(doc, "div", undefined, "rw-preview rw-ann-summary");
+        const renderSummary = () => {
+          card.replaceChildren();
+          const head = html(doc, "div", undefined, "rw-ref-popover-head");
+          head.append(
+            html(doc, "strong", `按颜色标注汇总 (${annotations.length})`),
+          );
+          const closeBtn = ctx.button("×", () => card.remove());
+          head.append(closeBtn);
+          card.append(head);
+
+          const counts = new Map<string, number>();
+          for (const a of annotations) {
+            const c = String(a.color || "#ffd400").toLowerCase();
+            counts.set(c, (counts.get(c) || 0) + 1);
+          }
+          const chips = html(doc, "div", undefined, "rw-actions");
+          const allBtn = ctx.button(`全部 (${annotations.length})`, () => {
+            colorFilter = "";
+            renderSummary();
+          });
+          allBtn.dataset.active = String(!colorFilter);
+          chips.append(allBtn);
+          for (const [color, count] of counts) {
+            const b = ctx.button(
+              `${COLOR_NAMES[color] || color} (${count})`,
+              () => {
+                colorFilter = color;
+                renderSummary();
+              },
+            );
+            b.dataset.active = String(colorFilter === color);
+            b.style.borderColor = color;
+            chips.append(b);
+          }
+          card.append(chips);
+
+          const list = html(doc, "div", undefined, "rw-ann-summary-list");
+          const visible = annotations.filter(
+            (a) =>
+              !colorFilter ||
+              String(a.color || "#ffd400").toLowerCase() === colorFilter,
+          );
+          for (const a of visible) {
+            const row = html(doc, "div", undefined, "rw-ann-summary-item");
+            const color = String(a.color || "#ffd400").toLowerCase();
+            row.style.borderLeftColor = color;
+            const text = a.text?.trim()
+              ? `“${a.text.replace(/\s+/g, " ").trim().slice(0, 180)}”`
+              : "[区域标注]";
+            const pIdx = annotationPageIndex(a.position);
+            row.append(html(doc, "span", text));
+            if (a.comment?.trim()) {
+              row.append(html(doc, "small", `批注：${a.comment.trim()}`));
+            }
+            if (pIdx !== undefined && ctx.jumpToPage) {
+              row.append(
+                ctx.button(`p.${pIdx + 1}`, () => ctx.jumpToPage?.(pIdx)),
+              );
+            }
+            list.append(row);
+          }
+          card.append(list);
+
+          const actions = html(doc, "div", undefined, "rw-actions");
+          actions.append(
+            ctx.button("按颜色汇总写入笔记", async () => {
+              const md = formatAnnotationsMarkdown(
+                annotations,
+                attachment,
+                colorFilter || undefined,
+              );
+              if (!md) {
+                ctx.say("当前筛选下没有可写入的标注。");
+                return;
+              }
+              await appendAnswer(activeNote, md, "按颜色标注汇总");
+              card.remove();
+              ctx.render();
+              ctx.say("已按颜色汇总标注写入当前笔记。");
+            }),
+          );
+          card.append(actions);
+        };
+        renderSummary();
+        content.prepend(card);
+      }),
+    );
+  }
   if (
     ctx.note &&
     editorEl &&

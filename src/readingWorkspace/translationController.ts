@@ -1,6 +1,6 @@
 import { exportArticlePDF, exportLayoutPDF } from "./articleExport";
 import { fingerprint } from "./document";
-import { html } from "./dom";
+import { html, pickOpenFile, pickSaveFile } from "./dom";
 import { fileTitle } from "./exporting";
 import type { FigureTranslation } from "./figureTranslation";
 import type { LayoutPDFPane } from "./layoutPdfPane";
@@ -22,66 +22,40 @@ import {
 } from "./readingTranslation";
 import { codexRefinementEngine } from "./refinement";
 import type { TranslationPane } from "./translationPane";
-import type { ProjectState, ReadingDocument } from "./types";
+import type { ProjectState, ReadingDocument, ReadingUnit } from "./types";
 
-type ZoteroFilePickerLike = {
-  init?: (parent: unknown, title: string, mode: number) => void;
-  appendFilter?: (title: string, filter: string) => void;
-  show?: () => number | Promise<number>;
-  open?: (callback: (result: number) => void) => void;
-  defaultString?: string;
-  defaultExtension?: string;
-  file?: string | { path?: string };
-  modeOpen?: number;
-  modeSave?: number;
-  returnOK?: number;
-  returnReplace?: number;
-};
-
-function createZoteroFilePicker(
-  win: Window | null,
-): ZoteroFilePickerLike | null {
-  const fromGlobal = (
-    Zotero as unknown as { FilePicker?: new () => ZoteroFilePickerLike }
-  ).FilePicker;
-  const fromWin = (
-    win as unknown as {
-      Zotero?: { FilePicker?: new () => ZoteroFilePickerLike };
+/** Select the pending batch closest to the reader's current page (viewport first, then forward). */
+export function selectViewportPriorityBatch(
+  pendingBatches: readonly (readonly ReadingUnit[])[],
+  currentPage: number,
+): number {
+  if (pendingBatches.length <= 1) return 0;
+  const page = Math.max(0, Number.isFinite(currentPage) ? currentPage : 0);
+  let bestIdx = 0;
+  let bestScore = Infinity;
+  for (let i = 0; i < pendingBatches.length; i++) {
+    const batch = pendingBatches[i];
+    let minScore = Infinity;
+    for (const unit of batch) {
+      const p = unit.locations[0]?.pageIndex;
+      if (p === undefined || !Number.isFinite(p)) continue;
+      const score =
+        p === page
+          ? 0
+          : p === page + 1
+            ? 1
+            : p > page
+              ? p - page
+              : 1000 + (page - p);
+      if (score < minScore) minScore = score;
     }
-  )?.Zotero?.FilePicker;
-  let Ctor = fromGlobal || fromWin;
-  if (typeof Ctor !== "function") {
-    try {
-      const mod = (
-        globalThis as unknown as {
-          ChromeUtils?: { importESModule?: (url: string) => unknown };
-        }
-      ).ChromeUtils?.importESModule?.(
-        "chrome://zotero/content/modules/filePicker.mjs",
-      ) as { FilePicker?: new () => ZoteroFilePickerLike } | undefined;
-      if (typeof mod?.FilePicker === "function") Ctor = mod.FilePicker;
-    } catch {
-      /* FilePicker unavailable */
+    if (minScore < bestScore) {
+      bestScore = minScore;
+      bestIdx = i;
+      if (bestScore === 0) break;
     }
   }
-  return typeof Ctor === "function" ? new Ctor() : null;
-}
-
-async function showZoteroFilePicker(
-  picker: ZoteroFilePickerLike,
-): Promise<number> {
-  if (typeof picker.show === "function") {
-    return Number(await picker.show());
-  }
-  if (typeof picker.open === "function") {
-    return await new Promise<number>((resolve) => picker.open!(resolve));
-  }
-  return -1;
-}
-
-function pickerFilePath(file: string | { path?: string } | undefined): string {
-  if (typeof file === "string") return file;
-  return typeof file?.path === "string" ? file.path : "";
+  return bestIdx;
 }
 
 export interface TranslationControllerContext {
@@ -243,7 +217,44 @@ export class TranslationController {
     await Zotero.Reader.open(item.id);
   }
 
-  existingLayoutPDF(key?: string): Zotero.Item | undefined {
+  availableLayoutPDFs(): { mono?: Zotero.Item; dual?: Zotero.Item } {
+    const title = String(
+      (this.ctx.attachment.parentItem || this.ctx.attachment).getField("title"),
+    );
+    const ranked = this.siblingPDFs()
+      .filter(
+        (i) =>
+          translationScore(
+            {
+              key: i.key,
+              title: String(i.getField("title")),
+              filename: i.attachmentFilename,
+            },
+            title,
+          ) > 0,
+      )
+      .sort((a, b) => b.dateModified.localeCompare(a.dateModified));
+    const mono = ranked.find((i) =>
+      /(?:^|[_.\s-])mono(?:[_.\s-]|$)|版式译文|中文译文/i.test(
+        i.attachmentFilename + " " + i.getField("title"),
+      ),
+    );
+    const dual = ranked.find((i) =>
+      /(?:^|[_.\s-])(?:dual|compare)(?:[_.\s-]|$)|双语对照/i.test(
+        i.attachmentFilename + " " + i.getField("title"),
+      ),
+    );
+    return { mono, dual };
+  }
+
+  existingLayoutPDF(
+    key?: string,
+    variant?: "mono" | "dual",
+  ): Zotero.Item | undefined {
+    if (variant) {
+      const avail = this.availableLayoutPDFs();
+      return variant === "dual" ? avail.dual : avail.mono;
+    }
     const opened = this.ctx.layoutView?.item;
     if (
       !key &&
@@ -290,6 +301,8 @@ export class TranslationController {
         this.ctx.attachment,
         signal,
         (message) => this.ctx.say(message),
+        undefined,
+        { glossary: this.ctx.getProject()?.glossary },
       );
       const title = String(
         (this.ctx.attachment.parentItem || this.ctx.attachment).getField(
@@ -348,9 +361,14 @@ export class TranslationController {
           save: async (value) => {
             await saveArticleTranslation(value);
           },
-          progress: (value) => {
+          pickNextBatch: (pendingBatches) =>
+            selectViewportPriorityBatch(
+              pendingBatches,
+              this.ctx.adapter.currentPage,
+            ),
+          progress: (value, changedIds) => {
             if (this.ctx.isClosed()) return;
-            this.ctx.articleView.update(value);
+            this.ctx.articleView.update(value, changedIds);
             const units =
               document.units?.filter((u) => u.translatable !== false) || [];
             const done = units.filter(
@@ -413,26 +431,21 @@ export class TranslationController {
       return;
     }
     const win = this.ctx.panel.ownerDocument.defaultView;
-    const fp = createZoteroFilePicker(win);
-    if (!fp) throw new Error("当前 Zotero 环境无法打开文件保存对话框。");
     const parent = this.ctx.attachment.parentItem || this.ctx.attachment;
     const title = String(parent.getField("title") || this.ctx.attachment.key);
-    fp.init?.(
-      win || Zotero.getMainWindow(),
-      "导出双语译文 JSON",
-      fp.modeSave ?? 1,
-    );
-    fp.appendFilter?.("双语译文 JSON", "*.bilingual.json;*.json");
-    fp.defaultExtension = "json";
-    fp.defaultString = `${fileTitle(title)}.bilingual.json`;
-    const rv = await showZoteroFilePicker(fp);
-    const ok = rv === (fp.returnOK ?? 0) || rv === (fp.returnReplace ?? 2);
-    if (!ok || !fp.file) return;
+    const picked = await pickSaveFile(win, {
+      title: "导出双语译文 JSON",
+      filterTitle: "双语译文 JSON",
+      filterPattern: "*.bilingual.json;*.json",
+      defaultExtension: "json",
+      defaultString: `${fileTitle(title)}.bilingual.json`,
+    });
+    if (!picked) return;
     await (Zotero.File as any).putContentsAsync(
-      fp.file,
+      picked.file,
       JSON.stringify(sidecar, null, 2),
     );
-    const dest = pickerFilePath(fp.file);
+    const dest = picked.path;
     this.ctx.say(
       `已导出 ${sidecar.units.length} 条双语译文 JSON${dest ? `：${dest}` : ""}`,
     );
@@ -445,17 +458,13 @@ export class TranslationController {
     if (!document || !snapshot) throw new Error("图文内容尚未准备好。");
     await this.ctx.assertSourceUnchanged();
     const win = this.ctx.panel.ownerDocument.defaultView;
-    const fp = createZoteroFilePicker(win);
-    if (!fp) throw new Error("当前 Zotero 环境无法打开文件选择对话框。");
-    fp.init?.(
-      win || Zotero.getMainWindow(),
-      "导入双语译文 JSON",
-      fp.modeOpen ?? 0,
-    );
-    fp.appendFilter?.("双语译文 JSON", "*.bilingual.json;*.json");
-    const rv = await showZoteroFilePicker(fp);
-    if (rv !== (fp.returnOK ?? 0) || !fp.file) return;
-    const rawText = await (Zotero.File as any).getContentsAsync(fp.file);
+    const picked = await pickOpenFile(win, {
+      title: "导入双语译文 JSON",
+      filterTitle: "双语译文 JSON",
+      filterPattern: "*.bilingual.json;*.json",
+    });
+    if (!picked) return;
+    const rawText = await (Zotero.File as any).getContentsAsync(picked.file);
     let parsed: BilingualSidecar;
     try {
       parsed = JSON.parse(String(rawText || "")) as BilingualSidecar;

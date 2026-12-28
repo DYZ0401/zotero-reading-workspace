@@ -43,9 +43,16 @@ export async function readJSON<T>(name: string): Promise<T | undefined> {
     );
   }
 }
-export async function writeJSON(name: string, value: unknown): Promise<void> {
+export async function writeJSON(
+  name: string,
+  value: unknown,
+  options?: { compact?: boolean },
+): Promise<void> {
   const path = dataPath(name);
-  const bytes = new TextEncoder().encode(JSON.stringify(value, null, 2));
+  const json = options?.compact
+    ? JSON.stringify(value)
+    : JSON.stringify(value, null, 2);
+  const bytes = new TextEncoder().encode(json);
   const next = (queues.get(path) || Promise.resolve())
     .catch(() => {})
     .then(async () => {
@@ -60,6 +67,159 @@ export async function writeJSON(name: string, value: unknown): Promise<void> {
   } finally {
     if (queues.get(path) === next) queues.delete(path);
   }
+}
+
+export interface WorkspaceCacheStats {
+  totalFiles: number;
+  totalBytes: number;
+  exportFiles: number;
+  exportBytes: number;
+  orphanFiles: number;
+  orphanBytes: number;
+}
+
+const ORPHAN_CACHE_PREFIX_RE =
+  /^(?:article-translation-|article-|symbols-).+\.json$/;
+
+function fileBaseName(fullPath: string): string {
+  const normalized = fullPath.replace(/\\/g, "/");
+  const idx = normalized.lastIndexOf("/");
+  return idx >= 0 ? normalized.slice(idx + 1) : normalized;
+}
+
+async function listDirFiles(
+  dir: string,
+): Promise<Array<{ path: string; name: string; size: number }>> {
+  const io = getIOUtils();
+  if (!io?.getChildren || !io?.stat) return [];
+  let children: string[];
+  try {
+    children = await io.getChildren(dir);
+  } catch {
+    return [];
+  }
+  const files: Array<{ path: string; name: string; size: number }> = [];
+  for (const child of children) {
+    try {
+      const st = await io.stat(child);
+      if (st && st.type === "regular") {
+        files.push({
+          path: child,
+          name: fileBaseName(child),
+          size: Math.max(0, Number(st.size) || 0),
+        });
+      }
+    } catch {
+      /* ignore inaccessible entry */
+    }
+  }
+  return files;
+}
+
+async function isOrphanCacheFile(
+  filePath: string,
+  name: string,
+  activeItemKeys: ReadonlySet<string>,
+): Promise<boolean> {
+  if (!activeItemKeys.size || !ORPHAN_CACHE_PREFIX_RE.test(name)) return false;
+  const bytes = await readFileBytes(filePath);
+  if (!bytes) return false;
+  try {
+    const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
+      paper?: { itemKey?: unknown; attachmentKey?: unknown };
+    };
+    const itemKey =
+      typeof parsed?.paper?.itemKey === "string" ? parsed.paper.itemKey : "";
+    const attachmentKey =
+      typeof parsed?.paper?.attachmentKey === "string"
+        ? parsed.paper.attachmentKey
+        : "";
+    if (!itemKey && !attachmentKey) return false;
+    return (
+      (!itemKey || !activeItemKeys.has(itemKey)) &&
+      (!attachmentKey || !activeItemKeys.has(attachmentKey))
+    );
+  } catch {
+    return false;
+  }
+}
+
+export async function inspectWorkspaceCache(
+  activeItemKeys?: ReadonlySet<string>,
+  dirOverride?: string,
+): Promise<WorkspaceCacheStats> {
+  const stats: WorkspaceCacheStats = {
+    totalFiles: 0,
+    totalBytes: 0,
+    exportFiles: 0,
+    exportBytes: 0,
+    orphanFiles: 0,
+    orphanBytes: 0,
+  };
+  const root = dirOverride || workspaceDir();
+  const rootFiles = await listDirFiles(root);
+  for (const file of rootFiles) {
+    stats.totalFiles++;
+    stats.totalBytes += file.size;
+    if (
+      activeItemKeys?.size &&
+      (await isOrphanCacheFile(file.path, file.name, activeItemKeys))
+    ) {
+      stats.orphanFiles++;
+      stats.orphanBytes += file.size;
+    }
+  }
+  for (const sub of ["exports", "pdf-exports"]) {
+    const subFiles = await listDirFiles(joinLocalPath(root, sub));
+    for (const file of subFiles) {
+      stats.totalFiles++;
+      stats.totalBytes += file.size;
+      stats.exportFiles++;
+      stats.exportBytes += file.size;
+    }
+  }
+  return stats;
+}
+
+export async function cleanWorkspaceCache(
+  mode: "exports" | "orphans",
+  activeItemKeys?: ReadonlySet<string>,
+  dirOverride?: string,
+): Promise<{ removedFiles: number; freedBytes: number }> {
+  const io = getIOUtils();
+  if (!io?.remove) return { removedFiles: 0, freedBytes: 0 };
+  const root = dirOverride || workspaceDir();
+  let removedFiles = 0;
+  let freedBytes = 0;
+  if (mode === "exports") {
+    for (const sub of ["exports", "pdf-exports"]) {
+      const subFiles = await listDirFiles(joinLocalPath(root, sub));
+      for (const file of subFiles) {
+        try {
+          await io.remove(file.path, { ignoreAbsent: true });
+          removedFiles++;
+          freedBytes += file.size;
+        } catch {
+          /* ignore */
+        }
+      }
+    }
+    return { removedFiles, freedBytes };
+  }
+  if (!activeItemKeys?.size) return { removedFiles: 0, freedBytes: 0 };
+  const rootFiles = await listDirFiles(root);
+  for (const file of rootFiles) {
+    if (await isOrphanCacheFile(file.path, file.name, activeItemKeys)) {
+      try {
+        await io.remove(file.path, { ignoreAbsent: true });
+        removedFiles++;
+        freedBytes += file.size;
+      } catch {
+        /* ignore */
+      }
+    }
+  }
+  return { removedFiles, freedBytes };
 }
 export async function resolvePaper(attachment: Zotero.Item): Promise<PaperRef> {
   const file = await attachment.getFilePathAsync();

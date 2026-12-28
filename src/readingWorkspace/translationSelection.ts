@@ -2,7 +2,7 @@ import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 
 const INLINE_REF_REGEX =
-  /(?:\b(?:Figs?|Figures?|Tables?|Eqs?|Equations?|Algorithm|Algo|Section|Sec)\.\s*\(?\d+(?:\.\d+)?[a-zA-Z]?\)?|\[\d+(?:\s*[-,–]\s*\d+)*\])/gi;
+  /(?:\b(?:Figs?|Figures?|Tables?|Eqs?|Equations?|Algorithm|Algo|Section|Sec)\.\s*\(?\d+(?:\.\d+)?[a-zA-Z]?\)?|\[\d+(?:\s*[-,–]\s*\d+)*\]|\((?:[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:et\s+al\.?|&\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+|and\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+))?,?\s*(?:19|20)\d{2}[a-z]?(?:\s*;\s*)?)+\)|\b[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+(?:\s+(?:et\s+al\.?|&\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+))\s*\((?:19|20)\d{2}[a-z]?\))/gi;
 
 export interface PopupPositionOptions {
   gap?: number;

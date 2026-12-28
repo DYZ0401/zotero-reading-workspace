@@ -1,4 +1,9 @@
-import type { ArticleTranslation, ReadingDocument, SourceBlock } from "./types";
+import type {
+  ArticleTranslation,
+  ReadingDocument,
+  ReadingUnit,
+  SourceBlock,
+} from "./types";
 import { repairedReadingText } from "./readingTextRepair";
 import { nativeMathText } from "./nativeInlineMath";
 
@@ -60,8 +65,9 @@ export function unitReadingText(
   document: ReadingDocument,
   id: string,
   text: string,
+  unitOverride?: ReadingUnit,
 ): string {
-  const unit = document.units?.find((u) => u.blockId === id);
+  const unit = unitOverride ?? document.units?.find((u) => u.blockId === id);
   const restored = nativeMathText(
     repairedReadingText(text, unit?.sourceQuote || unit?.quote),
     document.inlineMath?.units[id],

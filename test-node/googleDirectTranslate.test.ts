@@ -12,6 +12,7 @@ import {
   translateGoogleDirect,
   type ArticleTranslation,
 } from "../src/readingWorkspace/readingTranslation";
+import { selectViewportPriorityBatch } from "../src/readingWorkspace/translationController";
 import type { ReadingDocument } from "../src/readingWorkspace/types";
 
 function withMockZotero(
@@ -587,4 +588,242 @@ test("sanitizeSidecarEngine and exportBilingualSidecar never leak custom endpoin
   assert.equal(target.rows["u-0"].engine, "ai:deepseek-chat");
   assert.equal(target.rows["u-1"].engine, "openai-compatible:qwen-max");
   assert.equal(target.rows["u-2"].engine, "google-direct");
+});
+
+test("translateArticle saves once per batch and reports changedIds instead of per-unit writes", async () => {
+  const doc = makeDoc([
+    "First academic sentence about robotic control.",
+    "Second sentence discussing policy optimization.",
+    "Third sentence summarizing benchmark results.",
+    "Fourth sentence describing latency constraints.",
+    "Fifth sentence comparing baseline performance.",
+    "Sixth sentence noting generalization limitations.",
+  ]);
+  const snapshot = makeSnapshot(doc);
+  let saveCount = 0;
+  const reportedBatches: Array<readonly string[] | undefined> = [];
+  await translateArticle(
+    doc,
+    snapshot,
+    {
+      id: "batch-test",
+      label: "batch-test",
+      ai: true,
+      async translate(batch) {
+        return {
+          translations: batch.units.map((u) => ({
+            id: u.id,
+            text: `译文：${u.text}`,
+          })),
+          usage: { input: 20, output: 20, cached: 0 },
+        };
+      },
+    },
+    {
+      signal: new AbortController().signal,
+      save: async () => {
+        saveCount++;
+      },
+      progress: (_s, changedIds) => {
+        if (changedIds?.length) reportedBatches.push(changedIds);
+      },
+    },
+  );
+  // 1 initial save + 1 batch save + 1 finally save = 3 (far fewer than 6 per-unit saves)
+  assert.equal(saveCount, 3);
+  assert.equal(reportedBatches.length, 1);
+  assert.equal(reportedBatches[0]!.length, 6);
+});
+
+test("configuredArticleEngine allows keyless loopback Ollama and rejects keyless remote hosts", async () => {
+  const prefs: Record<string, unknown> = {
+    "extensions.zotero.llmforzotero.readingWorkspace.translationService":
+      "custom",
+    "extensions.zotero.llmforzotero.readingWorkspace.apiBase":
+      "http://localhost:11434/v1",
+    "extensions.zotero.llmforzotero.readingWorkspace.model": "qwen2.5:7b",
+    "extensions.zotero.llmforzotero.readingWorkspace.apiKey": "",
+  };
+  await withMockZotero(prefs, {}, async () => {
+    let seenHeaders: Record<string, string> | undefined;
+    const engine = configuredArticleEngine((async (
+      _m: string,
+      _u: string,
+      opts: any,
+    ) => {
+      seenHeaders = opts.headers;
+      return {
+        status: 200,
+        response: {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  translations: [{ id: "u-0", text: "本地译文" }],
+                }),
+              },
+            },
+          ],
+          usage: { prompt_tokens: 10, completion_tokens: 10 },
+        },
+      };
+    }) as any);
+    const out = await engine.translate(
+      {
+        title: "T",
+        glossary: "",
+        extractGlossary: false,
+        units: [{ id: "u-0", text: "Hello" }],
+        paragraphs: [],
+      },
+      new AbortController().signal,
+    );
+    assert.equal(out.translations[0].text, "本地译文");
+    assert.equal(seenHeaders?.Authorization, undefined);
+
+    prefs["extensions.zotero.llmforzotero.readingWorkspace.apiBase"] =
+      "https://api.example.com/v1";
+    assert.throws(() => configuredArticleEngine(), /配置/);
+  });
+});
+
+test("configuredArticleEngine retries HTTP 429 and translateArticle bisects truncated batches", async () => {
+  const prefs: Record<string, unknown> = {
+    "extensions.zotero.llmforzotero.readingWorkspace.translationService":
+      "custom",
+    "extensions.zotero.llmforzotero.readingWorkspace.apiBase":
+      "https://api.example.com/v1",
+    "extensions.zotero.llmforzotero.readingWorkspace.model": "test-model",
+    "extensions.zotero.llmforzotero.readingWorkspace.apiKey": "k-123",
+  };
+  await withMockZotero(prefs, {}, async () => {
+    let attempts = 0;
+    const engine = configuredArticleEngine((async () => {
+      attempts++;
+      if (attempts === 1) {
+        return {
+          status: 429,
+          headers: { "Retry-After": "0" },
+          response: null,
+        };
+      }
+      return {
+        status: 200,
+        response: {
+          choices: [
+            {
+              message: {
+                content: JSON.stringify({
+                  translations: [{ id: "u-0", text: "重试成功译文" }],
+                }),
+              },
+            },
+          ],
+        },
+      };
+    }) as any);
+    const out = await engine.translate(
+      {
+        title: "T",
+        glossary: "",
+        extractGlossary: false,
+        units: [{ id: "u-0", text: "Hello" }],
+        paragraphs: [],
+      },
+      new AbortController().signal,
+    );
+    assert.equal(attempts, 2);
+    assert.equal(out.translations[0].text, "重试成功译文");
+  });
+
+  // Bisection on finish_reason=length / truncation error
+  const doc = makeDoc(["One.", "Two.", "Three.", "Four."]);
+  const snapshot = makeSnapshot(doc);
+  const sizes: number[] = [];
+  await translateArticle(
+    doc,
+    snapshot,
+    {
+      id: "bisect-engine",
+      label: "bisect",
+      ai: true,
+      async translate(batch) {
+        sizes.push(batch.units.length);
+        if (batch.units.length > 2) {
+          const err = new Error("本批译文未完整返回，请重试。");
+          (err as any).bisectable = true;
+          throw err;
+        }
+        return {
+          translations: batch.units.map((u) => ({
+            id: u.id,
+            text: `已拆分译文 ${u.text}`,
+          })),
+        };
+      },
+    },
+    {
+      signal: new AbortController().signal,
+      save: async () => {},
+      progress: () => {},
+    },
+  );
+  assert.deepEqual(sizes, [4, 2, 2]);
+  assert.equal(
+    Object.values(snapshot.rows).filter((r) => r.status === "complete").length,
+    4,
+  );
+});
+
+test("protectReadingUnit skips common ALL-CAPS prose words and allows repeated acronyms", () => {
+  const src = "THE PROPOSED PERFORMANCE uses MPC and SO-101 at 100 Hz.";
+  const guarded = protectReadingUnit(src);
+  assert.ok(guarded.text.includes("THE"));
+  assert.ok(guarded.text.includes("PROPOSED"));
+  assert.ok(guarded.text.includes("PERFORMANCE"));
+  assert.ok(!guarded.text.includes("MPC"));
+  assert.ok(!guarded.text.includes("SO-101"));
+  assert.ok(!guarded.text.includes("100 Hz"));
+
+  // Acronym repeated twice in Chinese clause should restore cleanly.
+  const repeated = guarded.text
+    .replace("THE PROPOSED PERFORMANCE uses", "所提性能在")
+    .replace("at", "上使用");
+  const idx = repeated.match(/RWNUM0TOKEN/)?.[0];
+  assert.ok(idx);
+  const restored = guarded.restore(`${idx} 控制器：${repeated}`);
+  assert.ok(restored.startsWith("MPC 控制器："));
+  assert.ok(restored.includes("SO-101"));
+  assert.ok(restored.includes("100 Hz"));
+
+  // Missing protected acronym must still throw.
+  assert.throws(
+    () => guarded.restore(guarded.text.replace(idx, "")),
+    /改变了数值、单位或缩写/,
+  );
+});
+
+test("selectViewportPriorityBatch favors current page, then next page, then nearer forward page", () => {
+  const unitAt = (id: string, pageIndex: number) =>
+    ({
+      blockId: id,
+      parentId: id,
+      start: 0,
+      end: 10,
+      contentHash: id,
+      kind: "paragraph",
+      quote: "q",
+      markdown: "q",
+      locations: [{ pageIndex, bbox: [0, 0, 10, 10], space: "pdf" }],
+    }) as any;
+  const batches = [
+    [unitAt("a", 0)],
+    [unitAt("b", 8)],
+    [unitAt("c", 5)],
+    [unitAt("d", 4)],
+  ];
+  assert.equal(selectViewportPriorityBatch(batches, 4), 3);
+  assert.equal(selectViewportPriorityBatch(batches, 3), 3);
+  assert.equal(selectViewportPriorityBatch(batches, 2), 3);
+  assert.equal(selectViewportPriorityBatch(batches, 6), 1);
 });

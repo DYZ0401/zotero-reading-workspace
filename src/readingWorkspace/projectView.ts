@@ -56,6 +56,8 @@ export interface ProjectViewContext {
     libraryURI: string;
     itemKey: string;
   }) => string;
+  matchedReferences?: ParsedReference[];
+  startCrossPaperChat?: () => Promise<void>;
 }
 
 export function renderProjectView(ctx: ProjectViewContext): void {
@@ -83,29 +85,72 @@ export function renderProjectView(ctx: ProjectViewContext): void {
   projectBar.append(picker);
 
   const crudRow = html(doc, "div", undefined, "rw-actions");
+  const inlineFormHost = html(doc, "div", undefined, "rw-inline-form-host");
+  const openInlineProjectForm = (
+    placeholder: string,
+    initialValue: string,
+    onSubmit: (value: string) => Promise<void>,
+  ) => {
+    inlineFormHost.replaceChildren();
+    const wrap = html(doc, "div", undefined, "rw-inline-editor");
+    const input = html(doc, "input") as HTMLInputElement;
+    input.type = "text";
+    input.placeholder = placeholder;
+    input.value = initialValue;
+    const row = html(doc, "div", undefined, "rw-actions");
+    const okBtn = ctx.button("确定", async () => {
+      const value = input.value.trim();
+      if (!value) return;
+      await onSubmit(value);
+    });
+    const cancelBtn = ctx.button("取消", () => {
+      inlineFormHost.replaceChildren();
+    });
+    input.addEventListener("keydown", (ev) => {
+      if (ev.key === "Enter" && !ev.isComposing) {
+        ev.preventDefault();
+        okBtn.click();
+      } else if (ev.key === "Escape") {
+        inlineFormHost.replaceChildren();
+      }
+    });
+    row.append(okBtn, cancelBtn);
+    wrap.append(input, row);
+    inlineFormHost.append(wrap);
+    input.focus();
+    input.select();
+  };
   const win = doc.defaultView;
   crudRow.append(
-    ctx.button("新建项目", async () => {
-      const title = win?.prompt?.("输入新研究项目名称：", "")?.trim();
-      if (!title) return;
-      const { projects, created } = await createProject(
-        paper.libraryURI,
-        title,
-      );
-      ctx.setProjects(projects, created.id);
-      await ctx.remember();
-      ctx.render();
-      ctx.say(`已创建项目「${created.title}」`);
+    ctx.button("新建项目", () => {
+      openInlineProjectForm("输入新研究项目名称…", "", async (title) => {
+        const { projects, created } = await createProject(
+          paper.libraryURI,
+          title,
+        );
+        ctx.setProjects(projects, created.id);
+        await ctx.remember();
+        ctx.render();
+        ctx.say(`已创建项目「${created.title}」`);
+      });
     }),
-    ctx.button("重命名", async () => {
+    ctx.button("重命名", () => {
       const current = ctx.projects.find((p) => p.id === ctx.projectID);
       if (!current) return;
-      const title = win?.prompt?.("输入新名称：", current.title)?.trim();
-      if (!title || title === current.title) return;
-      const projects = await renameProject(paper.libraryURI, current.id, title);
-      ctx.setProjects(projects, current.id);
-      ctx.render();
-      ctx.say(`项目已重命名为「${title}」`);
+      openInlineProjectForm("输入新项目名称…", current.title, async (title) => {
+        if (title === current.title) {
+          inlineFormHost.replaceChildren();
+          return;
+        }
+        const projects = await renameProject(
+          paper.libraryURI,
+          current.id,
+          title,
+        );
+        ctx.setProjects(projects, current.id);
+        ctx.render();
+        ctx.say(`项目已重命名为「${title}」`);
+      });
     }),
     ctx.button("删除", async () => {
       if (ctx.projects.length <= 1) {
@@ -123,7 +168,7 @@ export function renderProjectView(ctx: ProjectViewContext): void {
       ctx.say(`已删除项目「${current.title}」`);
     }),
   );
-  content.append(projectBar, crudRow);
+  content.append(projectBar, crudRow, inlineFormHost);
 
   const project =
     ctx.projects.find((p) => p.id === ctx.projectID) || ctx.projects[0];
@@ -183,6 +228,12 @@ export function renderProjectView(ctx: ProjectViewContext): void {
     list.append(li);
   }
   content.append(list);
+
+  if (ctx.startCrossPaperChat && project.papers.length >= 2) {
+    content.append(
+      ctx.button("基于本项目发起跨论文问答", () => ctx.startCrossPaperChat!()),
+    );
+  }
 
   // Paper-to-Code linkage slot (Feature 6)
   if (isFeatureEnabled("paperToCode") && ctx.renderCodeLinksSection) {
@@ -333,7 +384,9 @@ export function renderProjectView(ctx: ProjectViewContext): void {
   // Parsed References & Local Library Matching
   if (ctx.document) {
     const refBox = html(doc, "details", undefined, "rw-preview");
-    const parsed = parseDocumentReferences(ctx.document);
+    const parsed = ctx.matchedReferences?.length
+      ? ctx.matchedReferences
+      : parseDocumentReferences(ctx.document);
     const refSummary = html(
       doc,
       "summary",
@@ -341,7 +394,9 @@ export function renderProjectView(ctx: ProjectViewContext): void {
     );
     const refContent = html(doc, "div");
     refBox.append(refSummary, refContent);
-    let loadedMatches = false;
+    let loadedMatches = Boolean(
+      ctx.matchedReferences?.some((r) => r.matchedItemKey),
+    );
     const renderRefs = (rows: ParsedReference[]) => {
       refContent.replaceChildren();
       if (!rows.length) {

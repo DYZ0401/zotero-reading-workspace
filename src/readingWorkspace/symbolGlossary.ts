@@ -200,18 +200,112 @@ export async function enrichSymbolGlossaryWithAI(
   return [...merged.values()];
 }
 
+function stripMathTextWrappers(expr: string): string {
+  return expr
+    .replace(
+      /\\(?:text|mathrm|operatorname|mathit|mathsf|textbf|textit)\{([^{}]{2,})\}/g,
+      " ",
+    )
+    .replace(
+      /\\(?:exp|log|ln|sin|cos|tan|cot|sec|csc|min|max|inf|sup|arg|lim|det|dim|ker|tr|diag|sign|softmax|tanh|Re|Im)\b/g,
+      " ",
+    );
+}
+
+function escapeRegexLiteral(s: string): string {
+  return s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+}
+
+function symbolMatchesExpr(expr: string, rawSymbol: string): boolean {
+  const sym = stripMathDelimiters(rawSymbol).replace(/\s+/g, "");
+  if (!sym) return false;
+  const cleanedExpr = stripMathTextWrappers(expr).replace(/\s+/g, "");
+  if (!cleanedExpr) return false;
+  if (cleanedExpr === sym) return true;
+  // Normalize outer style wrappers on the symbol if bare form is present.
+  const normSym = normalizeSymbolKey(rawSymbol);
+  const normExpr = normalizeSymbolKey(cleanedExpr);
+  if (normExpr === normSym) return true;
+
+  const escapedSym = escapeRegexLiteral(sym);
+  if (/^\\[A-Za-z]+$/.test(sym)) {
+    return new RegExp(`${escapedSym}(?![A-Za-z])`).test(cleanedExpr);
+  }
+  if (/^[A-Za-z]$/.test(sym)) {
+    // Reject hits inside LaTeX commands (\theta, \text) or multi-letter words (state, exp).
+    return new RegExp(`(?<![\\\\A-Za-z])${escapedSym}(?![A-Za-z])`).test(
+      cleanedExpr,
+    );
+  }
+  if (/^[A-Za-z]+$/.test(sym)) {
+    return new RegExp(`(?<![\\\\A-Za-z])${escapedSym}(?![A-Za-z])`).test(
+      cleanedExpr,
+    );
+  }
+  // Compound token (e.g. \theta_t, x_i, v^*): match exact boundary after trailing letters.
+  const trailingLetter = /[A-Za-z]$/.test(sym);
+  const leadingLetter = /^[A-Za-z]/.test(sym);
+  const prefix = leadingLetter ? "(?<![\\\\A-Za-z])" : "";
+  const suffix = trailingLetter ? "(?![A-Za-z])" : "";
+  return new RegExp(`${prefix}${escapedSym}${suffix}`).test(cleanedExpr);
+}
+
 export function matchSymbolsInExpression(
   expr: string,
   glossary: readonly SymbolEntry[],
 ): SymbolEntry[] {
-  const normExpr = normalizeSymbolKey(expr);
-  if (!normExpr || !glossary.length) return [];
-  return glossary
-    .filter((entry) => {
-      const k = normalizeSymbolKey(entry.symbol);
-      return k && (normExpr === k || normExpr.includes(k));
-    })
-    .slice(0, 5);
+  if (!expr.trim() || !glossary.length) return [];
+  const exactKey = normalizeSymbolKey(expr);
+  const scored: Array<{ entry: SymbolEntry; score: number }> = [];
+  for (const entry of glossary) {
+    if (!symbolMatchesExpr(expr, entry.symbol)) continue;
+    const rawClean = stripMathDelimiters(entry.symbol).replace(/\s+/g, "");
+    const key = normalizeSymbolKey(entry.symbol);
+    let score = rawClean.length * 2;
+    if (key && key === exactKey) score += 1000;
+    if (/[_^\\]/.test(rawClean)) score += 20;
+    if (/^[A-Za-z]$/.test(rawClean)) score -= 5;
+    scored.push({ entry, score });
+  }
+  return scored
+    .sort((a, b) => b.score - a.score)
+    .slice(0, 6)
+    .map((s) => s.entry);
+}
+
+/** Find key formula/paragraph pages where a symbol appears, using boundary-safe matching. */
+export function findSymbolOccurrences(
+  doc: ReadingDocument,
+  rawSymbol: string,
+  maxPages = 5,
+): Array<{ blockId: string; pageIndex: number }> {
+  const results: Array<{ blockId: string; pageIndex: number }> = [];
+  const seenPages = new Set<number>();
+  const ordered = [
+    ...doc.blocks.filter((b) => b.kind === "formula"),
+    ...doc.blocks.filter((b) => b.kind !== "formula"),
+  ];
+  for (const block of ordered) {
+    if (!block.locations.length) continue;
+    const pageIndex = block.locations[0].pageIndex;
+    if (seenPages.has(pageIndex)) continue;
+    const text =
+      block.kind === "formula"
+        ? block.markdown || block.quote
+        : block.quote || block.markdown;
+    if (!text) continue;
+    if (block.kind !== "formula" && !text.includes("$")) continue;
+    const mathChunks =
+      block.kind === "formula"
+        ? [text]
+        : Array.from(text.matchAll(/\$\$?([^$]+)\$\$?/g), (m) => m[1]);
+    if (mathChunks.some((chunk) => symbolMatchesExpr(chunk, rawSymbol))) {
+      seenPages.add(pageIndex);
+      results.push({ blockId: block.blockId, pageIndex });
+      if (results.length >= maxPages) break;
+    }
+  }
+  return results.sort((a, b) => a.pageIndex - b.pageIndex);
 }
 
 export class SymbolGlossaryController {
@@ -340,6 +434,8 @@ export class SymbolGlossaryController {
     this.onDrawerChange?.();
   }
 
+  private editingIndex: number | "new" | null = null;
+
   private renderDrawer(query = ""): void {
     const drawer = this.drawer;
     if (!drawer || !drawer.isConnected) return;
@@ -349,6 +445,12 @@ export class SymbolGlossaryController {
     const head = html(d, "div", undefined, "rw-drawer-head");
     head.append(html(d, "strong", `公式符号表 (${this.entries.length})`));
     const actions = html(d, "div", undefined, "rw-actions");
+    const addBtn = html(d, "button", "+ 新增");
+    addBtn.type = "button";
+    addBtn.addEventListener("click", () => {
+      this.editingIndex = this.editingIndex === "new" ? null : "new";
+      this.renderDrawer(search.value);
+    });
     const enrichBtn = html(d, "button", "AI 补全符号");
     enrichBtn.type = "button";
     enrichBtn.addEventListener("click", () => {
@@ -377,7 +479,7 @@ export class SymbolGlossaryController {
     closeBtn.type = "button";
     closeBtn.title = "关闭 (Esc)";
     closeBtn.addEventListener("click", () => this.closeDrawer());
-    actions.append(enrichBtn, closeBtn);
+    actions.append(addBtn, enrichBtn, closeBtn);
     head.append(actions);
 
     const search = html(d, "input") as HTMLInputElement;
@@ -391,20 +493,71 @@ export class SymbolGlossaryController {
     const list = html(d, "div", undefined, "rw-drawer-list");
     this.renderDrawerList(list, query);
 
-    drawer.append(head, search, list);
+    drawer.append(head, search);
+    if (this.editingIndex === "new") {
+      drawer.append(
+        this.buildInlineEditor(d, "", "", async (sym, meaning) => {
+          const normalized = sym.startsWith("$") ? sym : `$${sym}$`;
+          this.entries = [
+            { symbol: normalized, meaning, source: "local" },
+            ...this.entries,
+          ];
+          if (this.doc) await saveSymbolGlossary(this.doc.paper, this.entries);
+          this.editingIndex = null;
+          this.renderDrawer(search.value);
+        }),
+      );
+    }
+    drawer.append(list);
+  }
+
+  private buildInlineEditor(
+    d: Document,
+    initialSym: string,
+    initialMeaning: string,
+    onSave: (sym: string, meaning: string) => Promise<void>,
+  ): HTMLElement {
+    const form = html(d, "div", undefined, "rw-inline-editor");
+    const symInput = html(d, "input") as HTMLInputElement;
+    symInput.type = "text";
+    symInput.placeholder = "LaTeX 符号，如 \\tau";
+    symInput.value = stripMathDelimiters(initialSym);
+    const meaningInput = html(d, "input") as HTMLInputElement;
+    meaningInput.type = "text";
+    meaningInput.placeholder = "中文含义说明";
+    meaningInput.value = initialMeaning;
+    const row = html(d, "div", undefined, "rw-actions");
+    const saveBtn = html(d, "button", "保存");
+    saveBtn.type = "button";
+    saveBtn.addEventListener("click", () => {
+      const s = symInput.value.trim();
+      const m = meaningInput.value.trim();
+      if (!s || !m) return;
+      void onSave(s, m);
+    });
+    const cancelBtn = html(d, "button", "取消");
+    cancelBtn.type = "button";
+    cancelBtn.addEventListener("click", () => {
+      this.editingIndex = null;
+      this.renderDrawer();
+    });
+    row.append(saveBtn, cancelBtn);
+    form.append(symInput, meaningInput, row);
+    return form;
   }
 
   private renderDrawerList(list: HTMLElement, query: string): void {
     const d = list.ownerDocument;
     list.replaceChildren();
     const q = query.trim().toLowerCase();
+    const indexed = this.entries.map((entry, idx) => ({ entry, idx }));
     const filtered = q
-      ? this.entries.filter(
-          (e) =>
-            e.symbol.toLowerCase().includes(q) ||
-            e.meaning.toLowerCase().includes(q),
+      ? indexed.filter(
+          ({ entry }) =>
+            entry.symbol.toLowerCase().includes(q) ||
+            entry.meaning.toLowerCase().includes(q),
         )
-      : this.entries;
+      : indexed;
     if (!filtered.length) {
       list.append(
         html(
@@ -418,7 +571,24 @@ export class SymbolGlossaryController {
       );
       return;
     }
-    for (const item of filtered) {
+    for (const { entry: item, idx } of filtered) {
+      if (this.editingIndex === idx) {
+        list.append(
+          this.buildInlineEditor(d, item.symbol, item.meaning, async (s, m) => {
+            this.entries[idx] = {
+              ...item,
+              symbol: s.startsWith("$") ? s : `$${s}$`,
+              meaning: m,
+            };
+            if (this.doc)
+              await saveSymbolGlossary(this.doc.paper, this.entries);
+            this.editingIndex = null;
+            this.renderDrawer(query);
+          }),
+        );
+        continue;
+      }
+      const wrap = html(d, "div", undefined, "rw-symbol-entry-wrap");
       const row = html(
         d,
         "button",
@@ -442,7 +612,36 @@ export class SymbolGlossaryController {
       row.addEventListener("click", () =>
         this.jumpToBlock(item.blockId, item.pageIndex),
       );
-      list.append(row);
+      const ops = html(d, "div", undefined, "rw-symbol-ops");
+      if (this.doc) {
+        const occs = findSymbolOccurrences(this.doc, item.symbol, 5);
+        for (const occ of occs) {
+          const chip = html(d, "button", `p.${occ.pageIndex + 1}`);
+          chip.type = "button";
+          chip.className = "rw-symbol-page-chip";
+          chip.addEventListener("click", () =>
+            this.jumpToBlock(occ.blockId, occ.pageIndex),
+          );
+          ops.append(chip);
+        }
+      }
+      const editBtn = html(d, "button", "编辑");
+      editBtn.type = "button";
+      editBtn.addEventListener("click", () => {
+        this.editingIndex = idx;
+        this.renderDrawer(query);
+      });
+      const delBtn = html(d, "button", "×");
+      delBtn.type = "button";
+      delBtn.title = "删除该符号";
+      delBtn.addEventListener("click", () => {
+        this.entries = this.entries.filter((_, i) => i !== idx);
+        if (this.doc) void saveSymbolGlossary(this.doc.paper, this.entries);
+        this.renderDrawer(query);
+      });
+      ops.append(editBtn, delBtn);
+      wrap.append(row, ops);
+      list.append(wrap);
     }
   }
 

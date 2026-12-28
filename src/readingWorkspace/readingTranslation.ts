@@ -246,7 +246,7 @@ export async function loadArticleTranslation(
   };
 }
 export function saveArticleTranslation(value: ArticleTranslation) {
-  return writeJSON(name(value.paper), value);
+  return writeJSON(name(value.paper), value, { compact: true });
 }
 export function articleEngineLabel(): string {
   const selected = getSetting("translationService", "inherit");
@@ -389,12 +389,16 @@ export function configuredArticleEngine(
     custom
       ? getSetting("translationApiKey", getSetting("apiKey"))
       : entry?.apiKey || "",
-  );
-  if (!/^https?:\/\//.test(base) || !model || !key)
+  ).trim();
+  if (!/^https?:\/\//.test(base) || !model)
     throw new Error(
       "请在翻译设置中选择已配置的服务，或完善 PDF2zh 的当前服务配置。",
     );
-  const parsedBase = new (Zotero.getMainWindow() as any).URL(base);
+  const URLCtor =
+    (typeof Zotero !== "undefined"
+      ? (Zotero.getMainWindow?.() as any)?.URL
+      : undefined) || globalThis.URL;
+  const parsedBase = new URLCtor(base);
   if (
     parsedBase.username ||
     parsedBase.password ||
@@ -402,7 +406,34 @@ export function configuredArticleEngine(
     parsedBase.hash
   )
     throw new Error("翻译地址只填写 API 基础地址，密钥请放入专用字段。");
+  const isLoopback = /^(?:localhost|127\.0\.0\.1|\[::1\])$/i.test(
+    String(parsedBase.hostname || ""),
+  );
+  if (!key && !isLoopback)
+    throw new Error(
+      "请在翻译设置中选择已配置的服务，或完善 PDF2zh 的当前服务配置。",
+    );
   const request = transport || Zotero.HTTP.request.bind(Zotero.HTTP);
+  const readRetryAfterMs = (resp: any): number | undefined => {
+    try {
+      const header =
+        typeof resp?.getResponseHeader === "function"
+          ? resp.getResponseHeader("Retry-After")
+          : resp?.headers?.["retry-after"] || resp?.headers?.["Retry-After"];
+      if (!header) return undefined;
+      const secs = Number(header);
+      if (Number.isFinite(secs) && secs >= 0) {
+        return Math.min(15000, Math.round(secs * 1000));
+      }
+      const dateMs = Date.parse(String(header));
+      if (Number.isFinite(dateMs)) {
+        return Math.max(0, Math.min(15000, dateMs - Date.now()));
+      }
+    } catch {
+      /* ignore */
+    }
+    return undefined;
+  };
   return {
     id: `${base}|${model}`,
     label: model,
@@ -410,43 +441,79 @@ export function configuredArticleEngine(
     async translate(batch, signal) {
       if (signal.aborted) throw new Error("已暂停");
       const system = TRANSLATION_SYSTEM_PROMPT;
-      const response = await request("POST", `${base}/chat/completions`, {
-        headers: {
-          "Content-Type": "application/json",
-          Authorization: `Bearer ${key}`,
-        },
-        body: JSON.stringify({
-          model,
-          messages: [
-            { role: "system", content: system },
-            { role: "user", content: JSON.stringify(batch) },
-          ],
-          ...(/deepseek/i.test(base + model)
-            ? {
-                thinking: {
-                  type:
-                    entry?.extraData?.deepseek_thinking_mode === "enabled"
-                      ? "enabled"
-                      : "disabled",
-                },
-              }
-            : {}),
-          temperature: 0.1,
-          max_tokens: Math.min(
-            8192,
-            Math.max(1200, estimateTokens(JSON.stringify(batch)) * 3),
-          ),
-          response_format: { type: "json_object" },
-        }),
-        responseType: "json",
-        logBodyLength: 0,
-        timeout: 90000,
-        requestObserver: (xhr: XMLHttpRequest) => {
-          if (signal.aborted) xhr.abort();
-          else
-            signal.addEventListener("abort", () => xhr.abort(), { once: true });
-        },
-      } as any);
+      const headers: Record<string, string> = {
+        "Content-Type": "application/json",
+      };
+      if (key) headers.Authorization = `Bearer ${key}`;
+      const body = JSON.stringify({
+        model,
+        messages: [
+          { role: "system", content: system },
+          { role: "user", content: JSON.stringify(batch) },
+        ],
+        ...(/deepseek/i.test(base + model)
+          ? {
+              thinking: {
+                type:
+                  entry?.extraData?.deepseek_thinking_mode === "enabled"
+                    ? "enabled"
+                    : "disabled",
+              },
+            }
+          : {}),
+        temperature: 0.1,
+        max_tokens: Math.min(
+          8192,
+          Math.max(1200, estimateTokens(JSON.stringify(batch)) * 3),
+        ),
+        response_format: { type: "json_object" },
+      });
+      const backoffs = [800, 2000];
+      let response: any;
+      for (let retry = 0; ; retry++) {
+        if (signal.aborted) throw new Error("已暂停");
+        let status = 0;
+        let caught: any;
+        try {
+          response = await request("POST", `${base}/chat/completions`, {
+            headers,
+            body,
+            responseType: "json",
+            logBodyLength: 0,
+            timeout: 90000,
+            successCodes: false,
+            requestObserver: (xhr: XMLHttpRequest) => {
+              if (signal.aborted) xhr.abort();
+              else
+                signal.addEventListener("abort", () => xhr.abort(), {
+                  once: true,
+                });
+            },
+          } as any);
+          status = typeof response?.status === "number" ? response.status : 200;
+        } catch (err: any) {
+          if (signal.aborted) throw new Error("已暂停");
+          caught = err;
+          status = Number(err?.status || err?.xmlhttp?.status) || 0;
+        }
+        if (!caught && status >= 200 && status < 300) break;
+        const retryableStatus =
+          status === 429 || status === 502 || status === 503;
+        if (retryableStatus && retry < backoffs.length) {
+          const waitMs =
+            readRetryAfterMs(response || caught?.xmlhttp) ?? backoffs[retry];
+          await delayWithSignal(waitMs, signal);
+          continue;
+        }
+        if (status >= 400) {
+          throw new Error(
+            status === 429
+              ? "AI 翻译请求过于频繁（HTTP 429），请稍后重试。"
+              : `AI 翻译服务返回异常（HTTP ${status}），请检查模型配置或稍后重试。`,
+          );
+        }
+        throw caught || new Error("AI 翻译请求失败，请稍后重试。");
+      }
       const result = response.response,
         choice = result?.choices?.[0];
       const u = result?.usage;
@@ -461,13 +528,14 @@ export function configuredArticleEngine(
               ) || 0,
           }
         : undefined;
-      const invalid = (message: string): never => {
+      const invalid = (message: string, bisectable = false): never => {
         const error = new Error(message);
         (error as any).usage = usage;
+        if (bisectable) (error as any).bisectable = true;
         throw error;
       };
       if (choice?.finish_reason === "length")
-        invalid("本批译文未完整返回，请重试。");
+        invalid("本批译文未完整返回，请重试。", true);
       let parsed: any;
       try {
         parsed = JSON.parse(
@@ -477,10 +545,10 @@ export function configuredArticleEngine(
             .replace(/```\s*$/, ""),
         );
       } catch {
-        invalid("翻译结果格式不完整，请重试本批内容。");
+        invalid("翻译结果格式不完整，请重试本批内容。", true);
       }
       if (!Array.isArray(parsed?.translations))
-        invalid("翻译服务未返回完整译文。");
+        invalid("翻译服务未返回完整译文。", true);
       return {
         translations: parsed.translations,
         glossary:
@@ -519,13 +587,118 @@ export function validateTranslatedUnit(
     if (!have.includes(value)) return "译文缺少原文数值或引用编号";
   return null;
 }
+const COMMON_UPPERCASE_WORDS = new Set([
+  "THE",
+  "AND",
+  "FOR",
+  "WITH",
+  "FROM",
+  "THAT",
+  "THIS",
+  "ARE",
+  "WAS",
+  "WERE",
+  "HAVE",
+  "HAS",
+  "NOT",
+  "BUT",
+  "OUR",
+  "WE",
+  "IN",
+  "ON",
+  "OF",
+  "TO",
+  "BY",
+  "AS",
+  "AT",
+  "OR",
+  "AN",
+  "BE",
+  "IS",
+  "IT",
+  "ALL",
+  "CAN",
+  "MAY",
+  "NEW",
+  "TWO",
+  "ONE",
+  "USE",
+  "USED",
+  "USING",
+  "ABSTRACT",
+  "INTRODUCTION",
+  "RELATED",
+  "WORK",
+  "BACKGROUND",
+  "METHOD",
+  "METHODS",
+  "METHODOLOGY",
+  "APPROACH",
+  "PROPOSED",
+  "MODEL",
+  "SYSTEM",
+  "FRAMEWORK",
+  "EXPERIMENTS",
+  "EXPERIMENTAL",
+  "RESULTS",
+  "EVALUATION",
+  "DISCUSSION",
+  "CONCLUSION",
+  "CONCLUSIONS",
+  "LIMITATIONS",
+  "APPENDIX",
+  "REFERENCES",
+  "ACKNOWLEDGMENTS",
+  "ACKNOWLEDGEMENTS",
+  "TABLE",
+  "FIGURE",
+  "SECTION",
+  "ALGORITHM",
+  "PERFORMANCE",
+  "ANALYSIS",
+  "OVERVIEW",
+  "SUMMARY",
+  "DATA",
+  "DATASET",
+  "TRAINING",
+  "TESTING",
+  "BASELINE",
+  "BASELINES",
+  "ABLATION",
+  "NOTE",
+  "PROOF",
+  "THEOREM",
+  "LEMMA",
+  "PROPOSITION",
+  "DEFINITION",
+  "REMARK",
+  "COROLLARY",
+  "CASE",
+  "STUDY",
+  "CASE_STUDY",
+  "SUPPLEMENTARY",
+  "MATERIALS",
+  "CONTENTS",
+]);
+
+function shouldProtectUppercaseToken(value: string): boolean {
+  if (COMMON_UPPERCASE_WORDS.has(value)) return false;
+  // Pure-letter ALL-CAPS words >= 7 chars are usually title/heading prose, not acronyms.
+  if (/^[A-Z]{7,}$/.test(value)) return false;
+  return true;
+}
+
 export function protectReadingUnit(source: string) {
   const base = protectTranslation(source),
-    values: string[] = [];
+    values: string[] = [],
+    isAcronym: boolean[] = [];
   const text = base.text.replace(
     /RWPROTECTED\d+TOKEN|(?<![\p{L}\p{N}_])[+−-]?\d+(?:\.\d+)?(?:[eE][+-]?\d+)?(?:\s*(?:ms|Hz|kHz|MHz|GHz|mm|cm|km|kg|m\/s|N|Nm|rad|deg|%))?|\b[A-Z][A-Z0-9_-]{1,}\b/gu,
     (value) => {
       if (/^RWPROTECTED\d+TOKEN$/.test(value)) return value;
+      const acronym = /^[A-Z][A-Z0-9_-]{1,}$/.test(value);
+      if (acronym && !shouldProtectUppercaseToken(value)) return value;
+      isAcronym.push(acronym);
       return `RWNUM${values.push(value) - 1}TOKEN`;
     },
   );
@@ -533,10 +706,14 @@ export function protectReadingUnit(source: string) {
     text,
     restore(value: string) {
       if (typeof value !== "string") throw new Error("译文缺失");
-      for (let i = 0; i < values.length; i++)
-        if (value.split(`RWNUM${i}TOKEN`).length !== 2)
+      let totalMatched = 0;
+      for (let i = 0; i < values.length; i++) {
+        const count = value.split(`RWNUM${i}TOKEN`).length - 1;
+        if (isAcronym[i] ? count < 1 : count !== 1)
           throw new Error("译文改变了数值、单位或缩写");
-      if ((value.match(/RWNUM\d+TOKEN/g) || []).length !== values.length)
+        totalMatched += count;
+      }
+      if ((value.match(/RWNUM\d+TOKEN/g) || []).length !== totalMatched)
         throw new Error("译文包含未知占位符");
       return base.restore(
         value.replace(/RWNUM(\d+)TOKEN/g, (_, i) => values[Number(i)] ?? ""),
@@ -555,7 +732,8 @@ export async function translateArticle(
     force?: boolean;
     maxTokens?: number;
     save: (s: ArticleTranslation) => Promise<void>;
-    progress: (s: ArticleTranslation) => void;
+    progress: (s: ArticleTranslation, changedIds?: readonly string[]) => void;
+    pickNextBatch?: (pendingBatches: readonly ReadingUnit[][]) => number;
   },
 ): Promise<ArticleTranslation> {
   if (!samePaper(document.paper, snapshot.paper))
@@ -630,10 +808,10 @@ export async function translateArticle(
   const signal = controller.signal;
   let fatal: unknown;
   let saving = Promise.resolve();
-  const publish = () => {
+  const publish = (changedIds?: readonly string[]) => {
     // Serialise writes from the two workers, including the final pause receipt.
     saving = saving.then(() => options.save(snapshot));
-    options.progress(snapshot);
+    options.progress(snapshot, changedIds);
     return saving;
   };
   const batches: ReadingUnit[][] = [];
@@ -667,7 +845,7 @@ export async function translateArticle(
   let used = snapshot.usage.input + snapshot.usage.output,
     reserved = 0,
     first = true;
-  const process = async (units: ReadingUnit[]) => {
+  const process = async (units: ReadingUnit[], bisected = false) => {
     let remaining = units;
     for (let attempt = 0; attempt < 2 && remaining.length; attempt++) {
       if (signal.aborted) throw new Error("已暂停，已完成的译文已保存。");
@@ -750,7 +928,8 @@ export async function translateArticle(
       reserved += estimate;
       first = false;
       let output: BatchOutput | undefined,
-        error = "";
+        error = "",
+        bisectable = false;
       let reportedUsage: TranslationUsage | undefined;
       try {
         snapshot.requests = (snapshot.requests || 0) + 1;
@@ -759,6 +938,10 @@ export async function translateArticle(
       } catch (e) {
         error = String(e instanceof Error ? e.message : e);
         reportedUsage = (e as any)?.usage;
+        bisectable = Boolean(
+          (e as any)?.bisectable ||
+          /未完整返回|格式不完整|未返回完整译文/.test(error),
+        );
       } finally {
         reserved -= estimate;
       }
@@ -782,6 +965,13 @@ export async function translateArticle(
         await publish();
         throw new Error("已暂停，已完成的译文已保存。");
       }
+      if (bisectable && !bisected && remaining.length > 1) {
+        const mid = Math.ceil(remaining.length / 2);
+        snapshot.retries += remaining.length;
+        await process(remaining.slice(0, mid), true);
+        if (!signal.aborted) await process(remaining.slice(mid), true);
+        return;
+      }
       if (output?.glossary && batch.extractGlossary)
         snapshot.glossary = output.glossary.slice(0, 4000);
       const rows = output?.translations || [],
@@ -792,6 +982,7 @@ export async function translateArticle(
         error = "译文包含未知的句组编号";
       for (const r of rows) counts.set(r.id, (counts.get(r.id) || 0) + 1);
       const failed: ReadingUnit[] = [];
+      const changedIds: string[] = [];
       for (const unit of remaining) {
         const row = rows.find((r) => r.id === unit.blockId);
         let text = "",
@@ -817,12 +1008,15 @@ export async function translateArticle(
             error: reason,
           };
           failed.push(unit);
-          for (const alias of aliases.get(unit.blockId) || [])
+          changedIds.push(unit.blockId);
+          for (const alias of aliases.get(unit.blockId) || []) {
             snapshot.rows[alias.blockId] = {
               ...snapshot.rows[unit.blockId],
               id: alias.blockId,
               source: alias.quote,
             };
+            changedIds.push(alias.blockId);
+          }
         } else {
           snapshot.rows[unit.blockId] = {
             id: unit.blockId,
@@ -832,6 +1026,7 @@ export async function translateArticle(
             status: "complete",
           };
           snapshot.cache[cacheKey(unit)] = text;
+          changedIds.push(unit.blockId);
           for (const alias of aliases.get(unit.blockId) || []) {
             snapshot.rows[alias.blockId] = {
               id: alias.blockId,
@@ -841,24 +1036,36 @@ export async function translateArticle(
               status: "complete",
             };
             snapshot.cacheHits++;
+            changedIds.push(alias.blockId);
           }
         }
-        await publish();
       }
+      await publish(changedIds);
       remaining = failed;
       if (remaining.length && attempt === 0)
         snapshot.retries += remaining.length;
     }
   };
+  const takeNextBatch = (): ReadingUnit[] | undefined => {
+    if (!batches.length) return undefined;
+    const rawIndex = options.pickNextBatch ? options.pickNextBatch(batches) : 0;
+    const idx = Number.isInteger(rawIndex)
+      ? Math.max(0, Math.min(batches.length - 1, rawIndex))
+      : 0;
+    return batches.splice(idx, 1)[0];
+  };
   try {
-    if (batches.length) await process(batches.shift()!); // Publish glossary before parallel batches.
-    let cursor = 0;
+    const firstBatch = takeNextBatch();
+    if (firstBatch) await process(firstBatch); // Publish glossary before parallel batches.
     const workers = Array.from(
       { length: Math.min(2, batches.length) },
       async () => {
         try {
-          while (cursor < batches.length && !signal.aborted)
-            await process(batches[cursor++]);
+          while (!signal.aborted) {
+            const nextBatch = takeNextBatch();
+            if (!nextBatch) break;
+            await process(nextBatch);
+          }
         } catch (error) {
           fatal ||= error;
           controller.abort();

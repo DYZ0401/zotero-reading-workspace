@@ -1,9 +1,58 @@
 import { unzipSync, strFromU8 } from "fflate";
+import type { NativeAnnotationRecord } from "./annotationProjection";
 import { readFileBytes } from "./host/fsHost";
 import { hashMineruBytes } from "./host/mineruHost";
 import { getSetting } from "./providers";
 import { READING_SECTIONS } from "./noteModel";
 import { buildReadingDraftPrompt, parseCustomReadingSections } from "./prompts";
+
+const ANNOTATION_COLOR_LABELS: Record<string, string> = {
+  "#ffd400": "黄",
+  "#ff6666": "红",
+  "#5fb236": "绿",
+  "#2ea8e5": "蓝",
+  "#a28ae5": "紫",
+  "#e56eee": "粉",
+  "#f19837": "橙",
+  "#aaaaaa": "灰",
+};
+
+function annotationPageIndex(position: unknown): number | undefined {
+  try {
+    const pos = typeof position === "string" ? JSON.parse(position) : position;
+    const idx = Number((pos as any)?.pageIndex);
+    return Number.isInteger(idx) && idx >= 0 ? idx : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function formatAnnotationsForPrompt(
+  annotations: readonly NativeAnnotationRecord[],
+  maxItems = 20,
+): string {
+  const rows: string[] = [];
+  for (const a of annotations) {
+    if (a.deleted) continue;
+    const text = String(a.text || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    const comment = String(a.comment || "")
+      .replace(/\s+/g, " ")
+      .trim();
+    if (!text && !comment) continue;
+    const page = annotationPageIndex(a.position);
+    const color =
+      ANNOTATION_COLOR_LABELS[String(a.color || "").toLowerCase()] ||
+      String(a.color || "标注");
+    const prefix = `[${page !== undefined ? `p.${page + 1} · ` : ""}${color}]`;
+    const quotePart = text ? ` “${text.slice(0, 140)}”` : " [区域标注]";
+    const commentPart = comment ? ` → 批注：${comment.slice(0, 120)}` : "";
+    rows.push(`- ${prefix}${quotePart}${commentPart}`);
+    if (rows.length >= maxItems) break;
+  }
+  return rows.join("\n");
+}
 
 export interface ReadingWorkflow {
   sections: string[];
@@ -157,6 +206,7 @@ export async function loadReadingWorkflow(
 export async function workflowPrompt(
   attachment: Zotero.Item,
   glossary = "",
+  annotations?: readonly NativeAnnotationRecord[],
 ): Promise<{ prompt: string; workflow: ReadingWorkflow }> {
   const parent = attachment.parentItem || attachment;
   const workflow = await loadReadingWorkflow(attachment);
@@ -164,6 +214,9 @@ export async function workflowPrompt(
   const noteTitle = fixedName || `${readingNamePrefix(parent)}<简短中文题名>`;
   const referenceNote = workflow.reference
     ? `版式参考来源：已核实的 Word 附件 ${workflow.reference.key || "本地模板"}（SHA-256 ${workflow.reference.sha256}），仅参考栏目结构，不得复用其论文事实或个人内容。`
+    : undefined;
+  const annotationContext = annotations?.length
+    ? formatAnnotationsForPrompt(annotations, 20)
     : undefined;
   return {
     workflow,
@@ -178,6 +231,7 @@ export async function workflowPrompt(
       glossary,
       extraInstructions: getSetting("draftExtraPrompt"),
       referenceNote,
+      annotationContext,
       warnings: workflow.warnings,
     }),
   };

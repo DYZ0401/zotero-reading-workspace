@@ -9,6 +9,8 @@ import {
   lookupCitations,
   matchReferencesAgainstCandidates,
   parseDocumentReferences,
+  findCitationOccurrences,
+  fetchExternalCitationMeta,
 } from "../src/readingWorkspace/referenceParser";
 import {
   exportBilingualSidecar,
@@ -17,6 +19,7 @@ import {
 import { resolveReferenceTarget } from "../src/readingWorkspace/referencePreview";
 import {
   extractLocalSymbols,
+  findSymbolOccurrences,
   matchSymbolsInExpression,
   stripMathDelimiters,
 } from "../src/readingWorkspace/symbolGlossary";
@@ -29,10 +32,13 @@ import { analyzeSkimFacets } from "../src/readingWorkspace/skimTriage";
 import {
   cellKey,
   extractLocalMatrixCell,
+  fillMatrixRowWithAI,
   matrixToCSV,
   matrixToMarkdown,
+  pendingMatrixColumns,
   type EvidenceMatrixState,
 } from "../src/readingWorkspace/evidenceMatrix";
+import { formatAnnotationsMarkdown } from "../src/readingWorkspace/notesView";
 import {
   buildCodeContextPrompt,
   extractCodeRepos,
@@ -44,7 +50,20 @@ import {
   stageLabel,
   summarizeQueueStages,
 } from "../src/readingWorkspace/readingQueue";
-import { incomingRelations } from "../src/readingWorkspace/relationIndex";
+import {
+  applyRelationDelta,
+  incomingRelations,
+} from "../src/readingWorkspace/relationIndex";
+import { selectPageForClientRect } from "../src/readingWorkspace/regionCapture";
+import {
+  cleanWorkspaceCache,
+  inspectWorkspaceCache,
+} from "../src/readingWorkspace/store";
+import { NavigationHistory } from "../src/readingWorkspace/workspace";
+import { formatAnnotationsForPrompt } from "../src/readingWorkspace/workflow";
+import { mkdtempSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import {
   buildPortableBundleData,
   stripSecretsDeep,
@@ -493,4 +512,368 @@ test("skimTriage, evidenceMatrix, paperCodeLink, claimCheck, meetingOutline, que
     bundle.codeRepos.PAPER1.repoUrl,
     "https://github.com/legged/loco-rl",
   );
+});
+
+test("matchSymbolsInExpression avoids substring false positives and findSymbolOccurrences returns page indices", () => {
+  const glossary = [
+    { symbol: "$t$", meaning: "time step", source: "local" as const },
+    {
+      symbol: "$\\theta_t$",
+      meaning: "policy params at t",
+      source: "local" as const,
+    },
+    { symbol: "$\\tau$", meaning: "joint torque", source: "local" as const },
+  ];
+  const textHits = matchSymbolsInExpression(
+    "\\text{state} + \\exp(1)",
+    glossary,
+  );
+  assert.equal(textHits.length, 0);
+
+  const thetaHits = matchSymbolsInExpression("\\theta_t + \\tau", glossary);
+  assert.equal(thetaHits[0].symbol, "$\\theta_t$");
+  assert.ok(thetaHits.some((h) => h.symbol === "$\\tau$"));
+
+  const occs = findSymbolOccurrences(sampleDoc(), "$\\tau$", 5);
+  assert.equal(occs.length, 1);
+  assert.equal(occs[0].pageIndex, 0);
+});
+
+test("referenceParser handles Author-Year refs, co-citation occurrences, and mocked external TL;DR lookup", async () => {
+  const ayDoc: ReadingDocument = {
+    schema: 1,
+    paper: {
+      libraryURI: "u",
+      itemKey: "P1",
+      attachmentKey: "A1",
+      pdfSha256: "h",
+    },
+    title: "AY Paper",
+    revision: "r",
+    diagnostics: [],
+    blocks: [
+      {
+        blockId: "b1",
+        kind: "paragraph",
+        quote:
+          "Prior studies (Smith et al., 2021; Lee & Kim, 2020) and Vaswani et al. (2017) introduced attention.",
+        markdown: "",
+        locations: [{ pageIndex: 1, bbox: [0, 0, 100, 20], space: "pdf" }],
+      },
+      {
+        blockId: "hr",
+        kind: "heading",
+        quote: "References",
+        markdown: "## References",
+        locations: [{ pageIndex: 5, bbox: [0, 0, 100, 20], space: "pdf" }],
+      },
+      {
+        blockId: "br",
+        kind: "paragraph",
+        quote:
+          "Smith, J., et al. (2021). Deep Control. ICML.\nLee, H. & Kim, S. (2020). Legged Motion. RSS.\nVaswani, A. et al. (2017). Attention Is All You Need. NeurIPS.",
+        markdown: "",
+        locations: [{ pageIndex: 5, bbox: [0, 25, 100, 80], space: "pdf" }],
+      },
+    ],
+    units: [
+      {
+        blockId: "u1",
+        parentId: "b1",
+        kind: "paragraph",
+        start: 0,
+        end: 90,
+        contentHash: "c1",
+        quote:
+          "Prior studies (Smith et al., 2021; Lee & Kim, 2020) and Vaswani et al. (2017) introduced attention.",
+        markdown: "",
+        locations: [{ pageIndex: 1, bbox: [0, 0, 100, 20], space: "pdf" }],
+      },
+    ],
+  };
+  const refs = parseDocumentReferences(ayDoc);
+  assert.equal(refs.length, 3);
+  const hit = lookupCitations(refs, "(Smith et al., 2021; Lee & Kim, 2020)");
+  assert.equal(hit.length, 2);
+  const navHit = lookupCitations(refs, "Vaswani et al. (2017)");
+  assert.equal(navHit.length, 1);
+  const occs = findCitationOccurrences(ayDoc, navHit[0], 5);
+  assert.equal(occs.length, 1);
+  assert.equal(occs[0].pageIndex, 1);
+
+  const meta = await fetchExternalCitationMeta(
+    { index: "1", raw: "test", doi: "10.1000/xyz", title: "Test" },
+    undefined,
+    (async () => ({
+      status: 200,
+      response: {
+        title: "Test Paper",
+        year: 2024,
+        citationCount: 42,
+        tldr: { text: "A concise TL;DR summary." },
+        authors: [{ name: "Alice" }],
+      },
+    })) as any,
+  );
+  assert.equal(meta?.source, "semanticscholar");
+  assert.equal(meta?.tldr, "A concise TL;DR summary.");
+});
+
+test("findEvidenceUnits supports bilingual matching with cached translation and IDF ranking", () => {
+  const doc = sampleDoc();
+  const tr: ArticleTranslation = {
+    schema: 2,
+    paper: doc.paper,
+    rows: {
+      "u-abs-1": {
+        id: "u-abs-1",
+        source: doc.units![1].quote,
+        text: "我们提出一种用于四足机器人的特权教师-学生策略框架。",
+        engine: "test",
+        status: "complete",
+      },
+      "u-res-1": {
+        id: "u-res-1",
+        source: doc.units![2].quote,
+        text: "实验表明在 15 kg 载荷下成功率达到 96.4%。",
+        engine: "test",
+        status: "complete",
+      },
+    },
+    cache: {},
+    glossary: "",
+    usage: { input: 0, output: 0, cached: 0 },
+    retries: 0,
+    cacheHits: 0,
+  };
+  const hits = findEvidenceUnits(doc, "15 kg 载荷下成功率是多少", 3, tr);
+  assert.ok(hits.length > 0);
+  assert.equal(hits[0].unitId, "u-res-1");
+});
+
+test("selectPageForClientRect chooses the page with maximum overlap across a boundary", () => {
+  const res = selectPageForClientRect(
+    [
+      { pageIndex: 2, rect: { left: 0, top: 0, right: 500, bottom: 200 } },
+      { pageIndex: 3, rect: { left: 0, top: 210, right: 500, bottom: 800 } },
+    ],
+    { left: 50, top: 180, right: 350, bottom: 360 },
+    2,
+  );
+  assert.equal(res.pageIndex, 3);
+});
+
+test("applyRelationDelta purges deleted keys and NavigationHistory supports back/forward", () => {
+  const updated = applyRelationDelta(
+    {
+      schema: 2,
+      libraryURI: "lib",
+      updatedAt: "t0",
+      relations: [
+        {
+          from: "a",
+          fromKey: "DEL1",
+          fromTitle: "Old",
+          to: "P1",
+          kind: "cites",
+        },
+        {
+          from: "b",
+          fromKey: "KEEP",
+          fromTitle: "Keep",
+          to: "P1",
+          kind: "cites",
+        },
+      ],
+    },
+    new Set(["DEL1"]),
+    [],
+  );
+  assert.deepEqual(
+    updated.relations.map((r) => r.fromKey),
+    ["KEEP"],
+  );
+
+  const hist = new NavigationHistory<number>(3);
+  hist.push(1);
+  hist.push(2);
+  assert.equal(hist.peekBack(), 2);
+  assert.equal(hist.back(5), 2);
+  assert.equal(hist.canForward, true);
+  assert.equal(hist.forward(2), 5);
+  assert.equal(hist.canForward, false);
+});
+
+test("formatAnnotationsForPrompt formats concise read-only bullets", () => {
+  const out = formatAnnotationsForPrompt([
+    {
+      key: "A1",
+      type: "highlight",
+      color: "#ffd400",
+      position: { pageIndex: 2, rects: [[0, 0, 10, 10]] },
+      text: "Zero-shot transfer works indoors.",
+      comment: "核对室外泛化",
+    },
+  ]);
+  assert.match(out, /\[p\.3 · 黄\]/);
+  assert.match(out, /核对室外泛化/);
+});
+
+test("inspectWorkspaceCache and cleanWorkspaceCache safely report and remove exports and orphans", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "rw-cache-test-"));
+  const expDir = join(tmp, "exports");
+  mkdirSync(expDir, { recursive: true });
+  const keepFile = join(tmp, "article-keep.json");
+  const orphanFile = join(tmp, "article-orphan.json");
+  const exportFile = join(expDir, "tmp.docx");
+  writeFileSync(
+    keepFile,
+    JSON.stringify({ paper: { itemKey: "KEEP1", attachmentKey: "ATT1" } }),
+  );
+  writeFileSync(
+    orphanFile,
+    JSON.stringify({ paper: { itemKey: "DEAD1", attachmentKey: "DEAD2" } }),
+  );
+  writeFileSync(exportFile, "docx-bytes");
+
+  const { readdirSync, statSync, readFileSync, unlinkSync } =
+    await import("node:fs");
+  const prevIO = (globalThis as any).IOUtils;
+  (globalThis as any).IOUtils = {
+    getChildren: async (dir: string) =>
+      readdirSync(dir).map((name) => join(dir, name)),
+    stat: async (p: string) => {
+      const s = statSync(p);
+      return { type: s.isDirectory() ? "directory" : "regular", size: s.size };
+    },
+    read: async (p: string) => new Uint8Array(readFileSync(p)),
+    remove: async (p: string) => unlinkSync(p),
+  };
+  try {
+    const active = new Set(["KEEP1", "ATT1"]);
+    const stats = await inspectWorkspaceCache(active, tmp);
+    assert.equal(stats.totalFiles, 3);
+    assert.equal(stats.exportFiles, 1);
+    assert.equal(stats.orphanFiles, 1);
+
+    const expClean = await cleanWorkspaceCache("exports", active, tmp);
+    assert.equal(expClean.removedFiles, 1);
+    const orphClean = await cleanWorkspaceCache("orphans", active, tmp);
+    assert.equal(orphClean.removedFiles, 1);
+
+    const after = await inspectWorkspaceCache(active, tmp);
+    assert.equal(after.totalFiles, 1);
+    assert.equal(after.orphanFiles, 0);
+  } finally {
+    if (prevIO === undefined) delete (globalThis as any).IOUtils;
+    else (globalThis as any).IOUtils = prevIO;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("pendingMatrixColumns preserves manual/ai cells and fillMatrixRowWithAI batches JSON with per-column fallback", async () => {
+  const cols = [
+    { id: "algo", label: "算法", promptHint: "method" },
+    { id: "metrics", label: "指标", promptHint: "metrics" },
+    { id: "manualCol", label: "手工", promptHint: "manual" },
+    { id: "aiCol", label: "已有AI", promptHint: "ai" },
+  ];
+  const cells = {
+    [cellKey("P1", "metrics")]: {
+      value: "local hit",
+      pageAnchors: [1],
+      docRevision: "r",
+      source: "local" as const,
+      updatedAt: "t",
+    },
+    [cellKey("P1", "manualCol")]: {
+      value: "用户手写",
+      pageAnchors: [],
+      docRevision: "r",
+      source: "manual" as const,
+      updatedAt: "t",
+    },
+    [cellKey("P1", "aiCol")]: {
+      value: "旧 AI",
+      pageAnchors: [],
+      docRevision: "r",
+      source: "ai" as const,
+      updatedAt: "t",
+    },
+  };
+  const pending = pendingMatrixColumns(cols, cells, "P1");
+  assert.deepEqual(
+    pending.map((c) => c.id),
+    ["algo", "metrics"],
+  );
+
+  // Single JSON call returning only "algo" -> "metrics" falls back to per-column call.
+  let calls = 0;
+  const filled = await fillMatrixRowWithAI(
+    sampleDoc(),
+    pending,
+    new AbortController().signal,
+    async (prompt) => {
+      calls++;
+      if (calls === 1) {
+        assert.match(prompt, /"algo"/);
+        assert.match(prompt, /"metrics"/);
+        return JSON.stringify({ algo: "教师-学生策略 [p.1]" });
+      }
+      return "96.4% 成功率 [p.4]";
+    },
+  );
+  assert.equal(calls, 2);
+  assert.equal(filled.algo.value, "教师-学生策略 [p.1]");
+  assert.deepEqual(filled.algo.pageAnchors, [1]);
+  assert.equal(filled.metrics.value, "96.4% 成功率 [p.4]");
+  assert.deepEqual(filled.metrics.pageAnchors, [4]);
+});
+
+test("formatAnnotationsMarkdown groups by color with zotero://open-pdf links and respects colorFilter", () => {
+  const prevZotero = (globalThis as any).Zotero;
+  (globalThis as any).Zotero = {
+    Libraries: {
+      get: () => ({ libraryType: "user" }),
+    },
+  };
+  try {
+    const attachment = {
+      key: "PDFATT01",
+      libraryID: 1,
+    } as any;
+    const annotations = [
+      {
+        key: "A1",
+        type: "highlight",
+        color: "#ffd400",
+        position: { pageIndex: 1, rects: [[0, 0, 10, 10]] },
+        text: "Key finding.",
+        comment: "重点结论",
+      },
+      {
+        key: "A2",
+        type: "highlight",
+        color: "#2ea8e5",
+        position: { pageIndex: 3, rects: [[0, 0, 10, 10]] },
+        text: "Method detail.",
+      },
+    ];
+    const allMd = formatAnnotationsMarkdown(annotations, attachment);
+    assert.match(allMd, /### 黄色（1 条）/);
+    assert.match(allMd, /### 蓝色（1 条）/);
+    assert.match(allMd, /zotero:\/\/open-pdf\/.*PDFATT01\?page=2/);
+    assert.match(allMd, /批注：重点结论/);
+
+    const blueOnly = formatAnnotationsMarkdown(
+      annotations,
+      attachment,
+      "#2ea8e5",
+    );
+    assert.ok(!blueOnly.includes("黄色"));
+    assert.match(blueOnly, /Method detail\./);
+  } finally {
+    if (prevZotero === undefined) delete (globalThis as any).Zotero;
+    else (globalThis as any).Zotero = prevZotero;
+  }
 });

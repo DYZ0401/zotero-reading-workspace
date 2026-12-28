@@ -41,6 +41,30 @@ import {
 import { activePDF2zhAI } from "./peerConfig";
 import { getSetting, setSetting } from "./providers";
 import { articleEngineLabel } from "./readingTranslation";
+import { cleanWorkspaceCache, inspectWorkspaceCache } from "./store";
+
+function formatBytesMB(bytes: number): string {
+  if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+  return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function collectActiveItemKeys(libraryID: number): Promise<Set<string>> {
+  const keys = new Set<string>();
+  try {
+    const items = (await Zotero.Items.getAll(
+      libraryID,
+      false,
+      false,
+      false,
+    )) as Zotero.Item[];
+    for (const item of items) {
+      if (!item.deleted && item.key) keys.add(item.key);
+    }
+  } catch {
+    /* ignore */
+  }
+  return keys;
+}
 
 export interface SettingsViewContext {
   doc: Document;
@@ -129,7 +153,38 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
   };
 
   envHead.append(envTitle, envSummary, recheckBtn);
-  envSection.append(envHead, envChips);
+  const cacheDetails = html(doc, "details", undefined, "rw-cache-ops");
+  const cacheSummary = html(doc, "summary", "本地缓存统计与清理");
+  const cacheStatsText = html(doc, "p", "展开后计算本地工作区缓存占用。");
+  const cacheActions = html(doc, "div", undefined, "rw-actions");
+  const refreshCacheStats = async () => {
+    const keys = await collectActiveItemKeys(attachment.libraryID);
+    const stats = await inspectWorkspaceCache(keys);
+    if (ctx.closed() || !cacheStatsText.isConnected) return;
+    cacheStatsText.textContent = `共 ${stats.totalFiles} 个文件（${formatBytesMB(stats.totalBytes)}）· 临时导出 ${stats.exportFiles} 个（${formatBytesMB(stats.exportBytes)}）· 可清理孤立缓存 ${stats.orphanFiles} 个（${formatBytesMB(stats.orphanBytes)}）`;
+  };
+  cacheActions.append(
+    ctx.button("清理临时导出", async () => {
+      const res = await cleanWorkspaceCache("exports");
+      await refreshCacheStats();
+      ctx.say(
+        `已清理 ${res.removedFiles} 个临时导出文件，释放 ${formatBytesMB(res.freedBytes)}。`,
+      );
+    }),
+    ctx.button("清理孤立缓存", async () => {
+      const keys = await collectActiveItemKeys(attachment.libraryID);
+      const res = await cleanWorkspaceCache("orphans", keys);
+      await refreshCacheStats();
+      ctx.say(
+        `已清理 ${res.removedFiles} 个孤立缓存文件，释放 ${formatBytesMB(res.freedBytes)}。`,
+      );
+    }),
+  );
+  cacheDetails.append(cacheSummary, cacheStatsText, cacheActions);
+  cacheDetails.addEventListener("toggle", () => {
+    if (cacheDetails.open) void refreshCacheStats();
+  });
+  envSection.append(envHead, envChips, cacheDetails);
   form.append(envSection);
 
   // 1. Feature Switches (all default true, live update)

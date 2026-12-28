@@ -2,6 +2,12 @@
 
 本项目基于 `yilewang/llm-for-zotero@6a124469`（`v3.9.25`）定制演进，按阶段归档主要版本变更。
 
+## 3.9.25-reading.2
+
+- **翻译性能、可靠性与质量增强**：`readingTranslation.ts` 改为批次级 `publish(changedIds)` 增量渲染与紧凑 JSON 缓存（`store.ts` `compact: true`）；支持无 API Key 本机回环引擎（Ollama / vLLM / LM Studio）；新增 HTTP `429/502/503` 退避重试（遵循 `Retry-After`）与截断/解析失败自动二分重试；优化大写普通词/缩写保护（`COMMON_UPPERCASE_WORDS`、长纯字母排除、`count >= 1` 恢复）与动态 `pickNextBatch`。`articleLayout.ts` / `translationPane.ts` 引入 `Map` 索引与局部 DOM 增量更新，并补齐段落级英中对照（`.rw-interleaved-source` 持久化）、译文内搜索条（`.rw-find-bar`）与可选 `pdf2zh` 术语表透传。
+- **引文、证据核验与多维科研工作流**：扩展 `INLINE_REF_REGEX` 支持括号与叙事型 Author-Year 引文、`findCitationOccurrences` 文内共现 chips 与带 `Zotero.Notifier` 失效的倒排文献索引（卸载时调用 `disposeReferenceLibraryCache()`）；富本地卡片补充标签/摘要/笔记，并提供**显式点击**「查摘要 / TL;DR」（Semantic Scholar / OpenAlex 本地缓存，零静默请求）。`claimCheck.ts` 升级为真实 IDF + 双语打分 + 数值加分 + 低召回中文查询扩展；`symbolGlossary.ts` 改为 LaTeX 词边界匹配并支持行内增删改与跳页；`regionCapture.ts` 改为最大重叠页裁剪并支持固定至画中画。`evidenceMatrix.ts` 支持仅补全空白列、单次 JSON 批量填行与行内编辑；`notesView.ts` / `draftController.ts` 新增按颜色筛选的标注汇总卡片与 Markdown 导出，草稿注入标注默认关闭（严禁伪造「个人记录」）；`projectView.ts` 支持行内新建/重命名与跨论文问答入口；`settingsView.ts` 新增本地缓存统计与清理条。
+- **交互架构、暗色主题与回归验证**：新增无头 `isolatedTask.ts` 统一 `agentBridge.ts` / `refinement.ts` 的只读隔离任务调用（零 `.md` 依赖泄漏）；`workspace.ts` 引入多槽位并发任务 `jobs` Map（支持单项取消 `.rw-task-cancel-chip`）、浮动返回锚点 `.rw-nav-back-pill`、克制快捷键（`Alt+←/→`、`Ctrl/Cmd+Shift+F`、`Alt+S`、`Alt+C`、`Alt+[/]`，避开输入态与原生 `Ctrl+F`）以及 `mono`/`dual` 切换和 `FilePicker` 便携配置导出导入；`workspace.css` 全量补齐 Zotero 主题变量与暗色模式适配。独立验证通过全部静态门禁、181/181 Node 单测、7/7 Python Word 导出单测及 67/67 隔离 Zotero 原生工作流测试（6 套：`features`、`annotation`、`interaction`、`quality`、`translation`、`workflow`）；安装包 `releases/zotero-reading-workspace-3.9.25-reading.2.xpi`（`4,891,724` 字节，198 文件，SHA-256 `923ab1efd0c57f8b890d8a005220561475f14f9f48086ad9f0e49e401303db47`）。
+
 ## 3.9.25-reading.1
 
 - **同步上游 `llm-for-zotero@6a124469`（`v3.9.25`）**：合并上游最新后台 PDF 读取防跳转、引文链接保留、任务进度卡片、流式交互与快捷键增强及 `parse5` 8.1.1 依赖升级，继续保持独立手动更新通道与 0 架构/循环违规。

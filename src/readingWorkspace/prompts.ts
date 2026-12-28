@@ -20,6 +20,7 @@ export interface ReadingDraftPromptParams {
   glossary?: string;
   extraInstructions?: string;
   referenceNote?: string;
+  annotationContext?: string;
   warnings?: readonly string[];
 }
 
@@ -139,6 +140,32 @@ export function buildEvidenceMatrixCellPrompt(
   ].join("\n");
 }
 
+export function buildEvidenceMatrixRowPrompt(
+  columns: ReadonlyArray<{ id: string; label: string; promptHint: string }>,
+  excerpts: string,
+): string {
+  const schema = columns
+    .map((c) => `- "${c.id}": ${c.label}（要点：${c.promptHint}）`)
+    .join("\n");
+  return [
+    "仅依据下方原文节选，一次性填写跨论文对比矩阵的下列所有维度。",
+    "每格使用简明简体中文（不超过 80 字），并附上原文页码锚点（如 [p.3]）；若原文未提及，填「原文未报告」，禁止推测或编造。",
+    "仅返回合法 JSON 对象，键名必须严格对应下列 id，值为字符串，不要输出额外说明或 Markdown 围栏：",
+    schema,
+    "",
+    "原文节选：",
+    excerpts,
+  ].join("\n");
+}
+
+export function buildClaimQueryExpansionPrompt(claim: string): string {
+  return [
+    "请将下列中文科研论断提炼为 4 至 6 个适合检索英文论文原文的关键词或短语。",
+    "仅输出空格分隔的英文关键词，不要编号、标点、引号或任何额外解释。",
+    `论断：${claim}`,
+  ].join("\n");
+}
+
 export function buildClaimCheckPrompt(
   paperTitle: string,
   claim: string,
@@ -207,6 +234,11 @@ export function buildReadingDraftPrompt(
 
   if (params.glossary?.trim()) {
     blocks.push(`项目术语约定（优先沿用）：\n${params.glossary.trim()}`);
+  }
+  if (params.annotationContext?.trim()) {
+    blocks.push(
+      `读者已做 PDF 高亮与批注参考（仅用于了解读者关注重点，所有事实须以原 PDF 实查为准，严禁代写或填入「个人记录」栏）：\n${params.annotationContext.trim()}`,
+    );
   }
   if (params.extraInstructions?.trim()) {
     blocks.push(`用户附加写作要求：\n${params.extraInstructions.trim()}`);

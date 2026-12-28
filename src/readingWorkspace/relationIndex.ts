@@ -102,6 +102,22 @@ export function incomingRelations(
   );
 }
 
+export function applyRelationDelta(
+  current: LibraryRelationIndex,
+  removeKeys: ReadonlySet<string>,
+  updatedRows: readonly IndexedNoteRelation[],
+): LibraryRelationIndex {
+  return {
+    schema: 2,
+    libraryURI: current.libraryURI,
+    updatedAt: new Date().toISOString(),
+    relations: [
+      ...current.relations.filter((r) => !removeKeys.has(r.fromKey)),
+      ...updatedRows,
+    ],
+  };
+}
+
 /** Incrementally keep relation index fresh on note add/modify/delete without full scans. */
 export function watchRelationIndex(
   libraryID: number,
@@ -112,6 +128,8 @@ export function watchRelationIndex(
   let timer: number | undefined;
   const dirtyIDs = new Set<number>();
   const removedIDs = new Set<number>();
+  const removedKeys = new Set<string>();
+  const idToKey = new Map<number, string>();
 
   const flush = async () => {
     if (disposed) return;
@@ -121,12 +139,15 @@ export function watchRelationIndex(
       updatedAt: new Date().toISOString(),
       relations: [],
     };
-    const removeKeys = new Set<string>();
+    const removeKeys = new Set<string>(removedKeys);
+    removedKeys.clear();
     const updatedRows: IndexedNoteRelation[] = [];
     for (const id of [...dirtyIDs]) {
       dirtyIDs.delete(id);
       const item = Zotero.Items.get(id);
-      if (item?.key) removeKeys.add(item.key);
+      const knownKey = item?.key || idToKey.get(id);
+      if (knownKey) removeKeys.add(knownKey);
+      if (item?.key) idToKey.set(id, item.key);
       if (item?.isNote?.() && !item.deleted && item.libraryID === libraryID) {
         updatedRows.push(...extractForNote(item));
       }
@@ -134,18 +155,12 @@ export function watchRelationIndex(
     for (const id of [...removedIDs]) {
       removedIDs.delete(id);
       const item = Zotero.Items.get(id);
-      if (item?.key) removeKeys.add(item.key);
+      const knownKey = item?.key || idToKey.get(id);
+      if (knownKey) removeKeys.add(knownKey);
+      idToKey.delete(id);
     }
     if (!removeKeys.size && !updatedRows.length) return;
-    const next: LibraryRelationIndex = {
-      schema: 2,
-      libraryURI,
-      updatedAt: new Date().toISOString(),
-      relations: [
-        ...current.relations.filter((r) => !removeKeys.has(r.fromKey)),
-        ...updatedRows,
-      ],
-    };
+    const next = applyRelationDelta(current, removeKeys, updatedRows);
     await writeJSON(indexFileName(libraryURI), next);
     if (!disposed) onUpdated?.(next);
   };
@@ -164,7 +179,7 @@ export function watchRelationIndex(
 
   const observerID = Zotero.Notifier?.registerObserver?.(
     {
-      notify(event, type, ids) {
+      notify(event, type, ids, extraData) {
         if (
           disposed ||
           type !== "item" ||
@@ -176,10 +191,25 @@ export function watchRelationIndex(
           const id = Number(rawID);
           if (!Number.isFinite(id)) continue;
           const item = Zotero.Items.get(id);
+          const extraKey = (
+            extraData as Record<string, { key?: string }> | undefined
+          )?.[String(rawID)]?.key;
+          if (event === "delete" || event === "trash") {
+            const cachedKey = item?.key || idToKey.get(id) || extraKey;
+            if (
+              (item?.isNote?.() && item.libraryID === libraryID) ||
+              (!item && cachedKey)
+            ) {
+              touched = true;
+              removedIDs.add(id);
+              if (cachedKey) removedKeys.add(cachedKey);
+            }
+            continue;
+          }
           if (!item?.isNote?.() || item.libraryID !== libraryID) continue;
+          if (item.key) idToKey.set(id, item.key);
           touched = true;
-          if (event === "delete" || event === "trash") removedIDs.add(id);
-          else dirtyIDs.add(id);
+          dirtyIDs.add(id);
         }
         if (touched) schedule();
       },

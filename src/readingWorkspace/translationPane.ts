@@ -38,7 +38,12 @@ import {
   ownsArticleSelection,
 } from "./translationSelection";
 import { TranslationAnnotationController } from "./translationAnnotationUi";
-import type { ReadingDocument, SourceBlock, SourceLocation } from "./types";
+import type {
+  ReadingDocument,
+  ReadingUnit,
+  SourceBlock,
+  SourceLocation,
+} from "./types";
 import type { ArticleTranslation } from "./readingTranslation";
 import type {
   ProjectedAnnotation,
@@ -69,6 +74,9 @@ export class TranslationPane {
   private doc?: ReadingDocument;
   private snapshot?: ArticleTranslation;
   private units = new Map<string, HTMLElement>();
+  private unitById = new Map<string, ReadingUnit>();
+  private blockById = new Map<string, SourceBlock>();
+  private renderedRawText = new Map<string, string>();
   private blocks = new Map<string, HTMLElement>();
   private headings = new Map<string, HTMLElement>();
   private blockOrder: string[] = [];
@@ -96,8 +104,16 @@ export class TranslationPane {
   private pageMarkers = new Map<number, HTMLElement>();
   private blockAnchors?: BlockScrollAnchor[];
   private resize?: ResizeObserver;
+  private interleaved = false;
+  private interleavedBtn: HTMLButtonElement;
+  private findBar: HTMLElement;
+  private findInput: HTMLInputElement;
+  private findCount: HTMLElement;
+  private searchHits: string[] = [];
+  private searchCursor = -1;
   onSaveView?: () => void;
   onSelectionClear?: () => void;
+  onBeforeProgrammaticJump?: () => void;
   mediaCrop?: (block: SourceBlock) => Promise<string>;
   onRefHover?: (
     target: HTMLElement,
@@ -181,7 +197,70 @@ export class TranslationPane {
       this.mode = this.modePicker.value as PDFScrollMode;
       this.onSaveView?.();
     });
-    this.toolbar.append(toc, font, this.modePicker);
+    this.interleavedBtn = html(d, "button", "双语");
+    this.interleavedBtn.type = "button";
+    this.interleavedBtn.title = "切换段落级中英双语对照（零额外翻译开销）";
+    this.interleavedBtn.setAttribute("aria-pressed", "false");
+    this.interleavedBtn.addEventListener("click", () => {
+      this.setInterleaved(!this.interleaved, true);
+    });
+    const findBtn = html(d, "button", "查找");
+    findBtn.type = "button";
+    findBtn.title = "在译文与原文中查找（Ctrl/Cmd+Shift+F）";
+    findBtn.addEventListener("click", () => this.openSearch());
+    this.toolbar.append(
+      toc,
+      font,
+      this.modePicker,
+      this.interleavedBtn,
+      findBtn,
+    );
+
+    this.findBar = html(d, "div", undefined, "rw-find-bar");
+    this.findBar.hidden = true;
+    this.findInput = html(d, "input") as HTMLInputElement;
+    this.findInput.type = "search";
+    this.findInput.placeholder = "搜索译文或原文…";
+    this.findInput.setAttribute("aria-label", "搜索译文或原文");
+    this.findCount = html(d, "span", "0/0", "rw-find-count");
+    const prevBtn = html(d, "button", "↑");
+    prevBtn.type = "button";
+    prevBtn.title = "上一个匹配（Shift+Enter）";
+    prevBtn.addEventListener("click", () => this.stepSearch(-1));
+    const nextBtn = html(d, "button", "↓");
+    nextBtn.type = "button";
+    nextBtn.title = "下一个匹配（Enter）";
+    nextBtn.addEventListener("click", () => this.stepSearch(1));
+    const locateBtn = html(d, "button", "定位原文");
+    locateBtn.type = "button";
+    locateBtn.addEventListener("click", () => {
+      const id = this.searchHits[this.searchCursor];
+      if (id) void this.selected([id], "", "locate").catch(this.fail);
+    });
+    const closeFindBtn = html(d, "button", "×");
+    closeFindBtn.type = "button";
+    closeFindBtn.title = "关闭查找（Esc）";
+    closeFindBtn.addEventListener("click", () => this.closeSearch());
+    this.findInput.addEventListener("input", () =>
+      this.runSearch(this.findInput.value),
+    );
+    this.findInput.addEventListener("keydown", (e) => {
+      if (e.key === "Escape") {
+        e.preventDefault();
+        this.closeSearch();
+      } else if (e.key === "Enter") {
+        e.preventDefault();
+        this.stepSearch(e.shiftKey ? -1 : 1);
+      }
+    });
+    this.findBar.append(
+      this.findInput,
+      this.findCount,
+      prevBtn,
+      nextBtn,
+      locateBtn,
+      closeFindBtn,
+    );
 
     this.scroller = html(d, "div", undefined, "rw-article-scroll");
     this.scroller.tabIndex = 0;
@@ -189,7 +268,7 @@ export class TranslationPane {
     this.empty = html(d, "p", "正在准备图文内容…", "rw-article-empty");
     this.article = html(d, "article", undefined, "rw-translation-document");
     this.scroller.append(this.empty, this.article);
-    host.replaceChildren(this.toolbar, this.scroller);
+    host.replaceChildren(this.toolbar, this.findBar, this.scroller);
 
     this.annotations = new TranslationAnnotationController({
       document: d,
@@ -343,6 +422,143 @@ export class TranslationPane {
     this.modePicker.value = this.syncing.mode;
   }
 
+  get isInterleaved(): boolean {
+    return this.interleaved;
+  }
+
+  setInterleaved(value: boolean, save = false): void {
+    this.interleaved = value;
+    this.interleavedBtn.setAttribute("aria-pressed", String(value));
+    this.interleavedBtn.dataset.active = value ? "true" : "false";
+    this.article.dataset.rwInterleaved = value ? "on" : "off";
+    this.syncAllInterleavedSources();
+    this.blockAnchors = undefined;
+    if (save) this.onSaveView?.();
+  }
+
+  private syncAllInterleavedSources(): void {
+    for (const block of this.doc?.blocks || []) {
+      if (block.media || !block.unitIds?.length) continue;
+      this.syncBlockInterleavedSource(block.blockId);
+    }
+  }
+
+  private syncBlockInterleavedSource(blockId: string): void {
+    const section = this.blocks.get(blockId);
+    if (!section) return;
+    const existing = section.querySelector(
+      ":scope > .rw-interleaved-source",
+    ) as HTMLElement | null;
+    if (!this.interleaved) {
+      if (existing) existing.hidden = true;
+      return;
+    }
+    const block = this.blockById.get(blockId);
+    if (!block || block.media || !block.unitIds?.length) return;
+    const hasTranslation = block.unitIds.some(
+      (id) => this.snapshot?.rows[id]?.status === "complete",
+    );
+    if (!hasTranslation) {
+      if (existing) existing.hidden = true;
+      return;
+    }
+    const sourceText = block.unitIds
+      .map((id) => {
+        const u = this.unitById.get(id);
+        return u?.sourceQuote || u?.quote || "";
+      })
+      .filter(Boolean)
+      .join(" ")
+      .trim();
+    if (!sourceText) {
+      if (existing) existing.hidden = true;
+      return;
+    }
+    if (existing) {
+      if (existing.textContent !== sourceText)
+        existing.textContent = sourceText;
+      existing.hidden = false;
+      return;
+    }
+    const div = html(
+      section.ownerDocument,
+      "div",
+      sourceText,
+      "rw-interleaved-source",
+    );
+    div.setAttribute("aria-label", "对应英文原文");
+    const para = section.querySelector(
+      ":scope > .rw-paragraph, :scope > h1, :scope > h2, :scope > h3, :scope > h4, :scope > h5, :scope > h6",
+    );
+    if (para && para.nextSibling) section.insertBefore(div, para.nextSibling);
+    else section.append(div);
+  }
+
+  openSearch(): void {
+    if (!isFeatureEnabled("bilingualReading")) return;
+    this.findBar.hidden = false;
+    this.findInput.focus();
+    this.findInput.select();
+    if (this.findInput.value.trim()) this.runSearch(this.findInput.value);
+  }
+
+  closeSearch(): void {
+    this.findBar.hidden = true;
+    this.clearSearchHighlights();
+  }
+
+  private clearSearchHighlights(): void {
+    for (const el of this.units.values()) {
+      el.classList.remove("rw-search-hit", "rw-search-current");
+    }
+    this.searchHits = [];
+    this.searchCursor = -1;
+    this.findCount.textContent = "0/0";
+  }
+
+  private runSearch(rawQuery: string): void {
+    this.clearSearchHighlights();
+    const q = rawQuery.trim().toLowerCase();
+    if (!q) return;
+    for (const [id, el] of this.units) {
+      const zh = (el.dataset.text || "").toLowerCase();
+      const en = (this.unitById.get(id)?.quote || "").toLowerCase();
+      if (zh.includes(q) || en.includes(q)) {
+        el.classList.add("rw-search-hit");
+        this.searchHits.push(id);
+      }
+    }
+    if (!this.searchHits.length) {
+      this.findCount.textContent = "0/0";
+      return;
+    }
+    this.searchCursor = 0;
+    this.activateSearchHit();
+  }
+
+  private stepSearch(delta: number): void {
+    if (!this.searchHits.length) return;
+    this.searchCursor =
+      (this.searchCursor + delta + this.searchHits.length) %
+      this.searchHits.length;
+    this.activateSearchHit();
+  }
+
+  private activateSearchHit(): void {
+    for (const el of this.units.values()) {
+      el.classList.remove("rw-search-current");
+    }
+    const id = this.searchHits[this.searchCursor];
+    const el = id ? this.units.get(id) : undefined;
+    this.findCount.textContent = `${this.searchCursor + 1}/${this.searchHits.length}`;
+    if (!el) return;
+    el.classList.add("rw-search-current");
+    this.scroller.scrollTop +=
+      el.getBoundingClientRect().top -
+      this.scroller.getBoundingClientRect().top -
+      Math.max(40, this.scroller.clientHeight * 0.25);
+  }
+
   get syncStats() {
     return { ...this.syncing.stats };
   }
@@ -436,10 +652,15 @@ export class TranslationPane {
     this.doc = document;
     this.snapshot = snapshot;
     this.units.clear();
+    this.unitById.clear();
+    this.blockById.clear();
+    this.renderedRawText.clear();
     this.tableSources.clear();
     this.blocks.clear();
     this.headings.clear();
     this.blockOrder = [];
+    for (const u of document.units || []) this.unitById.set(u.blockId, u);
+    for (const b of document.blocks || []) this.blockById.set(b.blockId, b);
     this.article.replaceChildren();
     this.outline.replaceChildren();
     this.observer?.disconnect();
@@ -614,7 +835,7 @@ export class TranslationPane {
         const blockUnits = (block.unitIds || [])
           .map((id) => ({
             id,
-            unit: document.units?.find((u) => u.blockId === id),
+            unit: this.unitById.get(id),
           }))
           .filter(
             (
@@ -676,49 +897,46 @@ export class TranslationPane {
     this.annotations.openCommentEditor(key, currentComment, anchorEl);
   }
 
-  update(snapshot: ArticleTranslation) {
+  update(snapshot: ArticleTranslation, changedIds?: readonly string[]) {
     this.snapshot = snapshot;
     this.blockAnchors = undefined;
-    for (const [id, heading] of this.headings) {
-      const block = this.doc?.blocks.find((b) => b.blockId === id);
-      const rows = block?.unitIds?.map((unitId) => snapshot.rows[unitId]);
-      if (rows?.length && rows.every((r) => r?.status === "complete"))
-        heading.textContent = headingText(rows.map((r) => r!.text).join(" "));
-    }
-    let complete = 0;
-    for (const unit of this.doc?.units || []) {
-      const row = snapshot.rows[unit.blockId];
-      if (row?.status === "complete") {
-        complete++;
-        this.updateUnit(unit.blockId, row.text);
+    const targetIds = changedIds?.length ? [...new Set(changedIds)] : undefined;
+    if (targetIds) {
+      const touchedParents = new Set<string>();
+      for (const id of targetIds) {
+        const unit = this.unitById.get(id);
+        if (!unit) continue;
+        if (unit.parentId) touchedParents.add(unit.parentId);
+        this.applyRowUpdate(unit, snapshot.rows[id]);
       }
-      const element = this.units.get(unit.blockId);
-      element?.classList.toggle("rw-unit-failed", row?.status === "failed");
-      if (
-        element &&
-        row?.status === "failed" &&
-        !element.querySelector("button")
-      ) {
-        element.dataset.text = "";
-        element.classList.remove("rw-unit-pending");
-        element.replaceChildren();
-        const retry = html(
-          element.ownerDocument,
-          "button",
-          "本段翻译失败，重试",
-        );
-        retry.type = "button";
-        retry.addEventListener(
-          "click",
-          () =>
-            void this.selected([unit.blockId], "", "translate").catch(
-              this.fail,
-            ),
-        );
-        element.append(retry);
+      for (const parentId of touchedParents) {
+        const heading = this.headings.get(parentId);
+        const block = heading ? this.blockById.get(parentId) : undefined;
+        const rows = block?.unitIds?.map((unitId) => snapshot.rows[unitId]);
+        if (
+          heading &&
+          rows?.length &&
+          rows.every((r) => r?.status === "complete")
+        )
+          heading.textContent = headingText(rows.map((r) => r!.text).join(" "));
+        if (this.interleaved) this.syncBlockInterleavedSource(parentId);
       }
+    } else {
+      for (const [id, heading] of this.headings) {
+        const block = this.blockById.get(id);
+        const rows = block?.unitIds?.map((unitId) => snapshot.rows[unitId]);
+        if (rows?.length && rows.every((r) => r?.status === "complete"))
+          heading.textContent = headingText(rows.map((r) => r!.text).join(" "));
+      }
+      for (const unit of this.doc?.units || []) {
+        this.applyRowUpdate(unit, snapshot.rows[unit.blockId]);
+      }
+      if (this.interleaved) this.syncAllInterleavedSources();
     }
-    this.empty.hidden = complete > 0;
+    const complete = (this.doc?.units || []).some(
+      (u) => snapshot.rows[u.blockId]?.status === "complete",
+    );
+    this.empty.hidden = complete;
     this.empty.textContent = this.doc
       ? this.doc.units?.some((u) => u.translatable !== false)
         ? "图文已准备好，点击顶部“翻译”开始。"
@@ -726,29 +944,68 @@ export class TranslationPane {
       : "正在准备图文内容…";
   }
 
-  private updateUnit(id: string, text: string) {
-    text = readingText(text || this.tableSources.get(id) || "");
+  private applyRowUpdate(
+    unit: ReadingUnit,
+    row: ArticleTranslation["rows"][string] | undefined,
+  ) {
+    if (row?.status === "complete") {
+      this.updateUnit(unit.blockId, row.text);
+    }
+    const element = this.units.get(unit.blockId);
+    element?.classList.toggle("rw-unit-failed", row?.status === "failed");
+    if (
+      element &&
+      row?.status === "failed" &&
+      !element.querySelector("button")
+    ) {
+      element.dataset.text = "";
+      this.renderedRawText.delete(unit.blockId);
+      element.classList.remove("rw-unit-pending");
+      element.replaceChildren();
+      const retry = html(element.ownerDocument, "button", "本段翻译失败，重试");
+      retry.type = "button";
+      retry.addEventListener(
+        "click",
+        () =>
+          void this.selected([unit.blockId], "", "translate").catch(this.fail),
+      );
+      element.append(retry);
+    }
+  }
+
+  private updateUnit(id: string, rawText: string) {
     const element = this.units.get(id);
-    const unit = this.doc?.units?.find((u) => u.blockId === id);
+    if (
+      !element ||
+      (this.renderedRawText.get(id) === rawText &&
+        element.dataset.text !== undefined)
+    )
+      return;
+    let text = readingText(rawText || this.tableSources.get(id) || "");
+    const unit = this.unitById.get(id);
     const style =
       this.doc?.typography?.units[id] ||
       (id.endsWith(":caption")
         ? this.doc?.typography?.units[`@caption:${unit?.parentId}`]
         : undefined);
-    if (this.doc) text = unitReadingText(this.doc, id, text);
+    if (this.doc) text = unitReadingText(this.doc, id, text, unit);
     if (unit?.kind === "heading") text = headingText(text);
-    if (element) applyUnitTypography(element, style);
-    if (!element || element.dataset.text === text) return;
+    applyUnitTypography(element, style);
+    if (element.dataset.text === text) {
+      this.renderedRawText.set(id, rawText);
+      return;
+    }
     const selection = this.host.ownerDocument.defaultView?.getSelection();
     if (selection && !selection.isCollapsed) {
       for (let i = 0; i < selection.rangeCount; i++) {
         if (selection.getRangeAt(i).intersectsNode(element)) {
-          this.deferred.set(id, text);
+          this.deferred.set(id, rawText);
           return;
         }
       }
     }
     element.dataset.text = text;
+    this.renderedRawText.set(id, rawText);
     element.classList.toggle("rw-unit-pending", !text);
     element.replaceChildren();
     if (text) {
@@ -837,6 +1094,7 @@ export class TranslationPane {
   private revealBlock(id: string) {
     const block = this.blocks.get(id);
     if (!block) return;
+    this.onBeforeProgrammaticJump?.();
     this.intent++;
     this.syncing.input("translated");
     this.scroller.scrollTop +=
@@ -855,11 +1113,7 @@ export class TranslationPane {
         this.selectionKey = key;
       },
       hasPreciseSource: (ids) =>
-        ids.every((id) =>
-          Boolean(
-            this.doc?.units?.find((u) => u.blockId === id)?.sourceSpans?.length,
-          ),
-        ),
+        ids.every((id) => Boolean(this.unitById.get(id)?.sourceSpans?.length)),
       hint: (ids) => this.hint(ids),
       clearPopup: () => {
         this.popup?.remove();
@@ -869,7 +1123,7 @@ export class TranslationPane {
       onError: (error) => this.fail(error),
       buildAnnotationSection: (popupMenu, ids, text) => {
         const mapped = ids.every((id) => {
-          const unit = this.doc?.units?.find((u) => u.blockId === id);
+          const unit = this.unitById.get(id);
           return Boolean(unit?.sourceSpans?.length && unit.locations.length);
         });
         return this.annotations.buildSelectionMenuSection(
@@ -1039,7 +1293,7 @@ export class TranslationPane {
       };
     }
     const anchor = this.anchor();
-    const block = this.doc?.blocks.find((b) => b.blockId === anchor?.id);
+    const block = anchor ? this.blockById.get(anchor.id) : undefined;
     const loc = block?.locations[0];
     return loc
       ? {

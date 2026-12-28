@@ -38,6 +38,7 @@ export async function translateLayoutPDF(
   signal: AbortSignal,
   progress: (s: string) => void,
   transport?: PDF2zhTransport,
+  options?: { glossary?: string },
 ): Promise<Zotero.Item[]> {
   const paper = await resolvePaper(attachment),
     name = `pdf-job-${fingerprint(paperIdentity(paper))}.json`;
@@ -93,9 +94,27 @@ export async function translateLayoutPDF(
     };
     await writeJSON(name, job);
     progress("正在提交版式翻译，接收任务编号后可暂停等待…");
+    const cfg = configuration();
+    const glossaryLines = String(options?.glossary || "")
+      .split(/\r?\n/)
+      .map((line) => line.trim())
+      .filter((line) => /[=：:]/.test(line));
+    const glossaryPayload =
+      glossaryLines.length && cfg.disableGlossary !== true
+        ? glossaryLines
+            .map((line) => {
+              const parts = line.split(/[=：:]/);
+              const src = parts[0]?.trim() || "";
+              const tgt = parts.slice(1).join("=").trim();
+              return src && tgt ? `${src},${tgt}` : "";
+            })
+            .filter(Boolean)
+            .join("\n")
+        : "";
     // Once submitted, receive and persist the acknowledgement even if waiting was cancelled.
     const result = await request("/translate", {
-      ...configuration(),
+      ...cfg,
+      ...(glossaryPayload ? { glossary: glossaryPayload } : {}),
       fileName: `${paper.pdfSha256.slice(0, 12)}-${fileTitle(String(parent.getField("title")))}.pdf`,
       fileContent: win.btoa(binary),
       asyncJob: true,

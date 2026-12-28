@@ -472,8 +472,8 @@ describe("workflow: source PDF and continuous translated article", function () {
   it("exports through the actual installed add-on action and clears its task state", async function () {
     const before = parent.getAttachments().length;
     await workspace.exportTranslatedArticle();
-    assert.isUndefined(workspace.job);
-    assert.isTrue(workspace.taskAction.hidden);
+    assert.equal(workspace.jobs.size, 0);
+    assert.isNull(workspace.status.querySelector(".rw-task-cancel-chip"));
     assert.include(workspace.status.textContent, "译文 PDF 已保存到 Zotero");
     assert.equal(parent.getAttachments().length, before + 1);
     await Zotero.Reader.open(pdf.id);
@@ -499,8 +499,8 @@ describe("workflow: source PDF and continuous translated article", function () {
       ),
     );
     assert.include(workspace.status.textContent, "fixture failed print");
-    assert.isUndefined(workspace.job);
-    assert.isTrue(workspace.taskAction.hidden);
+    assert.equal(workspace.jobs.size, 0);
+    assert.isNull(workspace.status.querySelector(".rw-task-cancel-chip"));
     let printerStarted = false;
     const running = workspace.run("正在导出译文 PDF…", (signal: AbortSignal) =>
       exportArticlePDF(
@@ -518,11 +518,15 @@ describe("workflow: source PDF and continuous translated article", function () {
       ),
     );
     await until(() => printerStarted, "printer started");
-    workspace.taskAction.click();
+    const cancelBtn = workspace.status.querySelector(
+      ".rw-task-cancel-chip",
+    ) as HTMLButtonElement | null;
+    assert.isOk(cancelBtn);
+    cancelBtn!.click();
     await running;
     assert.include(workspace.status.textContent, "已取消导出");
-    assert.isUndefined(workspace.job);
-    assert.isTrue(workspace.taskAction.hidden);
+    assert.equal(workspace.jobs.size, 0);
+    assert.isNull(workspace.status.querySelector(".rw-task-cancel-chip"));
     assert.equal(
       parent.getAttachments().length,
       before,

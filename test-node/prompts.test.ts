@@ -7,8 +7,10 @@ import {
   REFINEMENT_SYSTEM_PROMPT,
   TRANSLATION_SYSTEM_PROMPT,
   buildClaimCheckPrompt,
+  buildClaimQueryExpansionPrompt,
   buildCodeContextBlock,
   buildEvidenceMatrixCellPrompt,
+  buildEvidenceMatrixRowPrompt,
   buildImageAskPrompt,
   buildMeetingOutlinePrompt,
   buildQuickLookupPrompt,
@@ -105,4 +107,44 @@ test("PORTABLE_PREF_KEYS exports prompt customizations and excludes machine-loca
   assert.equal(keys.has("readingWorkspace.agentProjectRoot"), false);
   assert.equal(keys.has("readingWorkspace.skillsRoot"), false);
   assert.equal(keys.has("readingWorkspace.readingWorkflowPath"), false);
+});
+
+test("Phase 1-3 new prompt builders preserve strict JSON, keyword, and personal-record constraints", () => {
+  const rowPrompt = buildEvidenceMatrixRowPrompt(
+    [
+      { id: "algo", label: "核心算法", promptHint: "control method" },
+      { id: "limits", label: "局限", promptHint: "limitations" },
+    ],
+    "[p.1] excerpt",
+  );
+  assert.match(rowPrompt, /"algo"/);
+  assert.match(rowPrompt, /"limits"/);
+  assert.match(rowPrompt, /原文未报告/);
+
+  const expPrompt = buildClaimQueryExpansionPrompt("四足机器人湿滑冰面退化");
+  assert.match(expPrompt, /4 至 6 个/);
+
+  const withAnn = buildReadingDraftPrompt({
+    title: "Test",
+    libraryURI: "u",
+    parentKey: "P1",
+    attachmentKey: "A1",
+    noteTitle: "2026_T_精读",
+    keepExistingTitle: false,
+    sections: ["论文题目", "摘要", "个人记录"],
+    annotationContext: '- [p.2 · 黄] "key sentence"',
+  });
+  assert.match(withAnn, /读者已做 PDF 高亮与批注参考/);
+  assert.match(withAnn, /严禁代写或填入「个人记录」栏/);
+
+  const withoutAnn = buildReadingDraftPrompt({
+    title: "Test",
+    libraryURI: "u",
+    parentKey: "P1",
+    attachmentKey: "A1",
+    noteTitle: "2026_T_精读",
+    keepExistingTitle: false,
+    sections: ["论文题目", "摘要", "个人记录"],
+  });
+  assert.ok(!withoutAnn.includes("读者已做 PDF 高亮与批注参考"));
 });

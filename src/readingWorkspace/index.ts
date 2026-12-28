@@ -12,6 +12,7 @@ import {
 } from "./featureFlags";
 import { selectionActions } from "./selectionActions";
 import { subscribeReaderSelection } from "./host/noteHost";
+import { disposeReferenceLibraryCache } from "./referenceParser";
 import {
   getReaderIframe,
   getReaderInitPromise,
@@ -265,6 +266,7 @@ export function disposeReadingWorkspace(): void {
   toolbarButtons.clear();
   for (const dispose of windows.values()) dispose();
   windows.clear();
+  disposeReferenceLibraryCache();
   if (registered) {
     Zotero.Reader.unregisterEventListener("renderToolbar", toolbar);
     unsubscribeSelection?.();

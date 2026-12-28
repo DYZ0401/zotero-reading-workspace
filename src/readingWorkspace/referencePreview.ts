@@ -1,6 +1,13 @@
+import { captionLabel } from "./documentQuality";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
-import { lookupCitations, type ParsedReference } from "./referenceParser";
+import {
+  fetchExternalCitationMeta,
+  findCitationOccurrences,
+  lookupCitations,
+  readLibraryItemDetails,
+  type ParsedReference,
+} from "./referenceParser";
 import { renderSafeMarkdown } from "./render";
 import type { ReadingDocument, SourceBlock } from "./types";
 
@@ -21,35 +28,96 @@ const EQ_RE =
 const SEC_RE =
   /^(?:Sec\.?|Sections?|Algo(?:rithm)?\.?|节)\s*([A-Z]?\d+(?:\.\d+)?)/i;
 
-function blockText(block: SourceBlock): string {
-  return [block.caption, block.quote, block.markdown].filter(Boolean).join(" ");
+interface ReferenceBlockIndex {
+  figures: Map<string, SourceBlock>;
+  tables: Map<string, SourceBlock>;
+  equations: Map<string, SourceBlock>;
+  sections: Map<string, SourceBlock>;
 }
 
-function findMatchingBlock(
-  blocks: readonly SourceBlock[],
-  kindPredicate: (b: SourceBlock) => boolean,
-  pattern: RegExp,
-): SourceBlock | undefined {
-  const candidates = blocks.filter(kindPredicate);
-  // Prefer captioned or labeled media/formula/heading blocks first.
-  const exactCaption = candidates.find(
-    (b) => b.caption && pattern.test(b.caption),
-  );
-  if (exactCaption) return exactCaption;
-  return candidates.find((b) => pattern.test(blockText(b)));
+function buildReferenceBlockIndex(doc: ReadingDocument): ReferenceBlockIndex {
+  const figures = new Map<string, SourceBlock>();
+  const tables = new Map<string, SourceBlock>();
+  const equations = new Map<string, SourceBlock>();
+  const sections = new Map<string, SourceBlock>();
+  for (const b of doc.blocks || []) {
+    const cap = b.caption || b.quote || "";
+    const label = captionLabel(
+      cap,
+      Boolean(b.caption) || b.blockId.includes("caption-"),
+    );
+    if (label.startsWith("figure:")) {
+      const num = label.slice("figure:".length);
+      if (!figures.has(num) || b.kind === "figure") {
+        figures.set(num, b);
+      }
+    } else if (label.startsWith("table:")) {
+      const num = label.slice("table:".length);
+      if (!tables.has(num) || b.kind === "table") {
+        tables.set(num, b);
+      }
+    }
+    if (b.kind === "figure" && b.caption) {
+      const m = b.caption.match(
+        /(?:Fig(?:ure)?s?\.?|图)\s*([A-Z]?\d+(?:\.\d+)?[a-z]?)/i,
+      );
+      if (m && !figures.has(m[1].toUpperCase()))
+        figures.set(m[1].toUpperCase(), b);
+    }
+    if (b.kind === "table" && b.caption) {
+      const m = b.caption.match(
+        /(?:Tables?\.?|Tbl\.?|表)\s*([A-Z]?\d+(?:\.\d+)?[a-z]?)/i,
+      );
+      if (m && !tables.has(m[1].toUpperCase()))
+        tables.set(m[1].toUpperCase(), b);
+    }
+    if (b.kind === "formula") {
+      const text = b.markdown || b.quote || "";
+      const tag = text.match(/\\tag\{\s*([A-Z]?\d+(?:\.\d+)?[a-z]?)\s*\}/i);
+      if (tag) equations.set(tag[1].toUpperCase(), b);
+      else {
+        const trailing = text
+          .trim()
+          .match(/\(\s*([A-Z]?\d+(?:\.\d+)?[a-z]?)\s*\)$/);
+        if (trailing) equations.set(trailing[1].toUpperCase(), b);
+      }
+    }
+    if (b.kind === "heading") {
+      const m = b.quote
+        .trim()
+        .match(
+          /^(?:Section|Sec\.?|Algorithm)?\s*([A-Z]?\d+(?:\.\d+)?)(?:\.|\s|:|$)/i,
+        );
+      if (m && !sections.has(m[1].toUpperCase()))
+        sections.set(m[1].toUpperCase(), b);
+    }
+  }
+  return { figures, tables, equations, sections };
 }
 
-/** Pure resolver matching inline paper references (`Fig. 1`, `Eq. (3)`, `[12]`) to document blocks or bibliography. */
+function isCitationToken(clean: string): boolean {
+  if (/^\[[\d,\s–-]+\]$/.test(clean)) return true;
+  if (/^\([^()]*\b(?:19|20)\d{2}[a-z]?\b[^()]*\)$/.test(clean)) return true;
+  if (
+    /^[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+\s+(?:et\s+al\.?|&\s+[A-Z][A-Za-zÀ-ÖØ-öø-ÿ'-]+)\s*\((?:19|20)\d{2}[a-z]?\)$/.test(
+      clean,
+    )
+  )
+    return true;
+  return false;
+}
+
+/** Pure resolver matching inline paper references (`Fig. 1`, `Eq. (3)`, `[12]`, `(Author, 2020)`) to indexed blocks or bibliography. */
 export function resolveReferenceTarget(
   token: string,
   doc: ReadingDocument | undefined,
   references: readonly ParsedReference[],
+  indexOverride?: ReferenceBlockIndex,
 ): ResolvedReferenceTarget | null {
   const clean = token.trim();
   if (!clean) return null;
 
-  const bracket = clean.match(/^\[[\d,\s–-]+\]$/);
-  if (bracket) {
+  if (isCitationToken(clean)) {
     const matched = lookupCitations(references, clean);
     if (!matched.length) return null;
     return {
@@ -61,14 +129,12 @@ export function resolveReferenceTarget(
   }
 
   if (!doc) return null;
+  const idx = indexOverride || buildReferenceBlockIndex(doc);
 
   const fig = clean.match(FIG_RE);
   if (fig) {
-    const num = fig[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pat = new RegExp(`(?:Fig(?:ure)?s?\\.?|图)\\s*${num}\\b`, "i");
-    const block =
-      findMatchingBlock(doc.blocks, (b) => b.kind === "figure", pat) ||
-      findMatchingBlock(doc.blocks, () => true, pat);
+    const numKey = fig[1].toUpperCase();
+    const block = idx.figures.get(numKey);
     if (!block) return null;
     return {
       kind: "figure",
@@ -84,11 +150,8 @@ export function resolveReferenceTarget(
 
   const tbl = clean.match(TABLE_RE);
   if (tbl) {
-    const num = tbl[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pat = new RegExp(`(?:Tables?\\.?|Tbl\\.?|表)\\s*${num}\\b`, "i");
-    const block =
-      findMatchingBlock(doc.blocks, (b) => b.kind === "table", pat) ||
-      findMatchingBlock(doc.blocks, () => true, pat);
+    const numKey = tbl[1].toUpperCase();
+    const block = idx.tables.get(numKey);
     if (!block) return null;
     return {
       kind: "table",
@@ -104,14 +167,8 @@ export function resolveReferenceTarget(
 
   const eq = clean.match(EQ_RE);
   if (eq) {
-    const num = eq[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pat = new RegExp(
-      `(?:\\\\tag\\{${num}\\}|\\(${num}\\)|Eq(?:uation)?\\.?\\s*\\(?${num}\\)?)`,
-      "i",
-    );
-    const block =
-      findMatchingBlock(doc.blocks, (b) => b.kind === "formula", pat) ||
-      findMatchingBlock(doc.blocks, () => true, pat);
+    const numKey = eq[1].toUpperCase();
+    const block = idx.equations.get(numKey);
     if (!block) return null;
     return {
       kind: "equation",
@@ -125,16 +182,8 @@ export function resolveReferenceTarget(
 
   const sec = clean.match(SEC_RE);
   if (sec) {
-    const num = sec[1].replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
-    const pat = new RegExp(
-      `^\\s*(?:Section|Sec\\.?|Algorithm)?\\s*${num}(?:\\.|\\s|:|$)`,
-      "i",
-    );
-    const block = findMatchingBlock(
-      doc.blocks,
-      (b) => b.kind === "heading",
-      pat,
-    );
+    const numKey = sec[1].toUpperCase();
+    const block = idx.sections.get(numKey);
     if (!block) return null;
     return {
       kind: "section",
@@ -157,13 +206,17 @@ export interface PinnedReferenceCard {
 
 export interface ReferencePreviewOptions {
   host: HTMLElement;
+  libraryID?: number;
   cropBlock: (block: SourceBlock) => Promise<string>;
   jumpToBlock: (block: SourceBlock) => void;
+  jumpToUnit?: (unitId: string) => void;
   selectLibraryItem?: (key: string) => void;
+  openNoteItem?: (key: string) => void;
 }
 
 export class ReferencePreviewController {
   private doc?: ReadingDocument;
+  private blockIndex?: ReferenceBlockIndex;
   private references: ParsedReference[] = [];
   private popover?: HTMLElement;
   private popoverCleanups: Array<() => void> = [];
@@ -180,6 +233,7 @@ export class ReferencePreviewController {
     references: ParsedReference[],
   ): void {
     this.doc = doc;
+    this.blockIndex = doc ? buildReferenceBlockIndex(doc) : undefined;
     this.references = references;
     this.hidePopover();
   }
@@ -208,7 +262,12 @@ export class ReferencePreviewController {
 
   showForToken(anchor: HTMLElement, token: string): void {
     if (this.disposed || !isFeatureEnabled("hoverReferencePreview")) return;
-    const resolved = resolveReferenceTarget(token, this.doc, this.references);
+    const resolved = resolveReferenceTarget(
+      token,
+      this.doc,
+      this.references,
+      this.blockIndex,
+    );
     if (!resolved) return;
 
     this.clearHideTimer();
@@ -290,20 +349,133 @@ export class ReferencePreviewController {
   ): void {
     if (target.citations?.length) {
       for (const ref of target.citations) {
-        const p = html(d, "p", `[${ref.index}] ${ref.raw}`);
-        if (ref.matchedItemKey && this.options.selectLibraryItem) {
-          const openBtn = html(
-            d,
-            "button",
-            `在文库打开：${ref.matchedTitle || ref.matchedItemKey}`,
-          );
-          openBtn.type = "button";
-          openBtn.addEventListener("click", () => {
-            this.options.selectLibraryItem?.(ref.matchedItemKey!);
-          });
-          p.append(d.createTextNode(" "), openBtn);
+        const refCard = html(d, "div", undefined, "rw-citation-rich");
+        const label = ref.index.startsWith("ay-")
+          ? ref.raw
+          : `[${ref.index}] ${ref.raw}`;
+        refCard.append(html(d, "p", label));
+
+        // Co-citation occurrences in this paper
+        if (this.doc && this.options.jumpToUnit) {
+          const occs = findCitationOccurrences(this.doc, ref, 8);
+          if (occs.length > 0) {
+            const occRow = html(d, "div", undefined, "rw-citation-occs");
+            occRow.append(html(d, "small", `本文引用 ${occs.length} 处：`));
+            for (const occ of occs) {
+              const btn = html(d, "button", `p.${occ.pageIndex + 1}`);
+              btn.type = "button";
+              btn.addEventListener("click", () => {
+                this.options.jumpToUnit?.(occ.unitId);
+                this.hidePopover();
+              });
+              occRow.append(btn);
+            }
+            refCard.append(occRow);
+          }
         }
-        body.append(p);
+
+        if (ref.matchedItemKey) {
+          const details =
+            this.options.libraryID !== undefined
+              ? readLibraryItemDetails(
+                  this.options.libraryID,
+                  ref.matchedItemKey,
+                )
+              : null;
+          if (details?.tags?.length) {
+            refCard.append(
+              html(d, "small", `标签：${details.tags.join(" · ")}`),
+            );
+          }
+          const abs = details?.abstract || ref.matchedAbstract;
+          if (abs) {
+            refCard.append(
+              html(
+                d,
+                "p",
+                `摘要：${abs.slice(0, 220)}${abs.length > 220 ? "…" : ""}`,
+                "rw-citation-abstract",
+              ),
+            );
+          }
+          const libActions = html(d, "div", undefined, "rw-actions");
+          if (this.options.selectLibraryItem) {
+            const openBtn = html(
+              d,
+              "button",
+              `在文库打开：${(ref.matchedTitle || ref.matchedItemKey).slice(0, 28)}`,
+            );
+            openBtn.type = "button";
+            openBtn.addEventListener("click", () => {
+              this.options.selectLibraryItem?.(ref.matchedItemKey!);
+            });
+            libActions.append(openBtn);
+          }
+          if (this.options.openNoteItem && details?.notes?.length) {
+            for (const n of details.notes.slice(0, 2)) {
+              const nBtn = html(d, "button", `笔记：${n.title.slice(0, 18)}`);
+              nBtn.type = "button";
+              nBtn.addEventListener("click", () => {
+                this.options.openNoteItem?.(n.key);
+                this.hidePopover();
+              });
+              libActions.append(nBtn);
+            }
+          }
+          refCard.append(libActions);
+        } else {
+          // Explicit opt-in external metadata fetch (never auto-fired on hover).
+          const extBox = html(d, "div", undefined, "rw-citation-ext");
+          const fetchBtn = html(d, "button", "查摘要 / TL;DR");
+          fetchBtn.type = "button";
+          fetchBtn.addEventListener("click", () => {
+            fetchBtn.disabled = true;
+            fetchBtn.textContent = "查询中…";
+            void fetchExternalCitationMeta(ref)
+              .then((meta) => {
+                if (!extBox.isConnected) return;
+                if (!meta) {
+                  fetchBtn.disabled = false;
+                  fetchBtn.textContent = "未查到结果（重试）";
+                  return;
+                }
+                extBox.replaceChildren();
+                const metaLine = [
+                  meta.venue,
+                  meta.year ? String(meta.year) : "",
+                  meta.citationCount !== undefined
+                    ? `被引 ${meta.citationCount}`
+                    : "",
+                ]
+                  .filter(Boolean)
+                  .join(" · ");
+                if (metaLine) extBox.append(html(d, "small", metaLine));
+                if (meta.tldr) {
+                  extBox.append(
+                    html(d, "p", `TL;DR：${meta.tldr}`, "rw-citation-abstract"),
+                  );
+                } else if (meta.abstract) {
+                  extBox.append(
+                    html(
+                      d,
+                      "p",
+                      `摘要：${meta.abstract.slice(0, 260)}${meta.abstract.length > 260 ? "…" : ""}`,
+                      "rw-citation-abstract",
+                    ),
+                  );
+                }
+              })
+              .catch(() => {
+                if (fetchBtn.isConnected) {
+                  fetchBtn.disabled = false;
+                  fetchBtn.textContent = "查询失败（重试）";
+                }
+              });
+          });
+          extBox.append(fetchBtn);
+          refCard.append(extBox);
+        }
+        body.append(refCard);
       }
       return;
     }
@@ -337,6 +509,23 @@ export class ReferencePreviewController {
       md.append(renderSafeMarkdown(d, target.markdown));
       body.append(md);
     }
+  }
+
+  pinCustomImage(title: string, imageSrc: string, pageIndex?: number): void {
+    if (this.disposed) return;
+    const id = `custom:${Date.now()}:${pageIndex ?? 0}`;
+    if (this.pinned.length >= 4) this.pinned.shift();
+    this.pinned.push({
+      id,
+      target: {
+        kind: "figure",
+        label: title,
+        title,
+        pageIndex,
+      },
+      imageSrc,
+    });
+    this.renderPinTray();
   }
 
   pinCard(target: ResolvedReferenceTarget, imageSrc?: string): void {
