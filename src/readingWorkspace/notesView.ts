@@ -109,12 +109,25 @@ export interface NotesViewContext {
   generateDraft: (includeAnnotations?: boolean) => Promise<void>;
   saveLatestAnswer: () => Promise<void>;
   savedAnnotations?: readonly NativeAnnotationRecord[];
+  getSavedAnnotations?: () => readonly NativeAnnotationRecord[];
   draftIncludeAnnotations?: boolean;
   setDraftIncludeAnnotations?: (value: boolean) => void;
   jumpToPage?: (pageIndex: number) => void;
   verifyClaimInNote?: (note: Zotero.Item, editor: HTMLElement) => Promise<void>;
   generateMeetingOutline?: (note?: Zotero.Item) => Promise<void>;
   openPhrasebankDrawer?: (note?: Zotero.Item, editor?: HTMLElement) => void;
+}
+
+export function syncNotesAnnotationSlot(
+  container: HTMLElement,
+  count: number,
+): void {
+  const slot = container.querySelector(
+    ".rw-note-ann-slot",
+  ) as HTMLElement | null;
+  if (slot) {
+    slot.hidden = count <= 0;
+  }
 }
 
 export function renderNotesView(ctx: NotesViewContext): void {
@@ -344,32 +357,28 @@ export function renderNotesView(ctx: NotesViewContext): void {
   // Writing & Verification Accelerators Bar (gated by feature flags)
   const researchBar = html(doc, "div", undefined, "rw-note-research-bar");
   let hasExtraActions = false;
-  if (
-    ctx.note &&
-    isFeatureEnabled("linkedAnnotations") &&
-    ctx.savedAnnotations?.length &&
-    ctx.setDraftIncludeAnnotations
-  ) {
+  if (ctx.note && isFeatureEnabled("linkedAnnotations")) {
     hasExtraActions = true;
-    const optLabel = html(doc, "label", undefined, "rw-inline-check");
-    optLabel.title =
-      "默认关闭；勾选后生成精读草稿会把当前 PDF 高亮与批注作为只读重点提示传给 Agent（不会代写个人记录）";
-    const cb = html(doc, "input") as HTMLInputElement;
-    cb.type = "checkbox";
-    cb.checked = Boolean(ctx.draftIncludeAnnotations);
-    cb.addEventListener("change", () =>
-      ctx.setDraftIncludeAnnotations?.(cb.checked),
-    );
-    optLabel.append(cb, doc.createTextNode("草稿附带我的标注"));
-    researchBar.append(optLabel);
-  }
-  if (
-    ctx.note &&
-    isFeatureEnabled("linkedAnnotations") &&
-    ctx.savedAnnotations?.length
-  ) {
-    hasExtraActions = true;
-    researchBar.append(
+    const readLiveAnnotations = () =>
+      (ctx.getSavedAnnotations?.() ?? ctx.savedAnnotations ?? []).filter(
+        (a) => !a.deleted,
+      );
+    const annSlot = html(doc, "span", undefined, "rw-note-ann-slot");
+    annSlot.hidden = readLiveAnnotations().length === 0;
+    if (ctx.setDraftIncludeAnnotations) {
+      const optLabel = html(doc, "label", undefined, "rw-inline-check");
+      optLabel.title =
+        "默认关闭；勾选后生成精读草稿会把当前 PDF 高亮与批注作为只读重点提示传给 Agent（不会代写个人记录）";
+      const cb = html(doc, "input") as HTMLInputElement;
+      cb.type = "checkbox";
+      cb.checked = Boolean(ctx.draftIncludeAnnotations);
+      cb.addEventListener("change", () =>
+        ctx.setDraftIncludeAnnotations?.(cb.checked),
+      );
+      optLabel.append(cb, doc.createTextNode("草稿附带我的标注"));
+      annSlot.append(optLabel);
+    }
+    annSlot.append(
       ctx.button("标注汇总", () => {
         const existing = content.querySelector(".rw-ann-summary");
         if (existing) {
@@ -377,9 +386,11 @@ export function renderNotesView(ctx: NotesViewContext): void {
           return;
         }
         const activeNote = ctx.note!;
-        const annotations = (ctx.savedAnnotations || []).filter(
-          (a) => !a.deleted,
-        );
+        const annotations = readLiveAnnotations();
+        if (!annotations.length) {
+          ctx.say("暂无 PDF 标注。");
+          return;
+        }
         let colorFilter = "";
         const card = html(doc, "div", undefined, "rw-preview rw-ann-summary");
         const renderSummary = () => {
@@ -474,6 +485,7 @@ export function renderNotesView(ctx: NotesViewContext): void {
         content.prepend(card);
       }),
     );
+    researchBar.append(annSlot);
   }
   if (
     ctx.note &&

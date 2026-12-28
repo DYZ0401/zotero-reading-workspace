@@ -38,7 +38,7 @@ import { LayoutPDFPane } from "./layoutPdfPane";
 import type { LayoutState, PDFFocus } from "./layoutState";
 import { openMeetingOutlinePreview } from "./meetingOutline";
 import { appendAnswer, createWorkspaceNote } from "./notes";
-import { renderNotesView } from "./notesView";
+import { renderNotesView, syncNotesAnnotationSlot } from "./notesView";
 import { renderCodeLinksWidget } from "./paperCodeLink";
 import { PhrasebankDrawer } from "./phrasebank";
 import { exportPortableBundle, importPortableBundle } from "./portability";
@@ -426,6 +426,14 @@ export class ReadingWorkspace {
         this.translateArticleJob(ids, force, refine),
       addQuickPhrase: (phrase, category, meta) =>
         this.phrasebank.addQuick(phrase, category, meta),
+      onAnnotationsChange: (records) => {
+        if (this.tab === "note") {
+          syncNotesAnnotationSlot(
+            this.content,
+            records.filter((r) => !r.deleted).length,
+          );
+        }
+      },
     });
 
     this.draftController = new DraftController({
@@ -573,6 +581,7 @@ export class ReadingWorkspace {
       () => void this.remember().catch((error) => this.error(error)),
     );
     const closeMenus = (event: Event) => {
+      if (!this.isVisibleTab()) return;
       const path = event.composedPath();
       for (const menu of Array.from(
         this.shell.querySelectorAll(
@@ -588,6 +597,26 @@ export class ReadingWorkspace {
     const onShortcut = (e: KeyboardEvent) => this.handleKeyboardShortcut(e);
     doc.addEventListener("keydown", onShortcut);
     this.uiCleanups.push(() => doc.removeEventListener("keydown", onShortcut));
+    const ResizeObs = doc.defaultView?.ResizeObserver;
+    if (ResizeObs) {
+      let lastHidden = false;
+      const tabObserver = new ResizeObs(() => {
+        if (this.closed) return;
+        const rect = this.shell.getBoundingClientRect();
+        const hidden = rect.width === 0 || rect.height === 0;
+        if (hidden === lastHidden) return;
+        lastHidden = hidden;
+        if (hidden) {
+          this.referencePreview.hidePopover();
+          this.symbolGlossary.hideTooltip();
+        }
+        this.referencePreview.setTabHidden(hidden);
+        this.symbolGlossary.setTabHidden(hidden);
+        this.phrasebank.setTabHidden(hidden);
+      });
+      tabObserver.observe(this.shell);
+      this.uiCleanups.push(() => tabObserver.disconnect());
+    }
     this.applyFeatureVisibility();
     this.render();
     this.ready = this.initialize();
@@ -782,7 +811,7 @@ export class ReadingWorkspace {
       for (const n of nodes) n.hidden = !enabled;
     }
     if (!isFeatureEnabled("hoverReferencePreview")) {
-      this.referencePreview?.dispose();
+      this.referencePreview?.clearOverlays();
     }
     if (!isFeatureEnabled("symbolGlossary")) {
       this.symbolGlossary?.hideTooltip();
@@ -908,10 +937,19 @@ export class ReadingWorkspace {
   }
 
   private async initialize(): Promise<void> {
+    const AbortCtor =
+      (this.panel.ownerDocument.defaultView as any)?.AbortController ||
+      globalThis.AbortController;
+    const initAbort = new AbortCtor() as AbortController;
+    this.uiCleanups.push(() => initAbort.abort());
+    const isAborted = () => this.closed || initAbort.signal.aborted;
     try {
       this.paper = await resolvePaper(this.attachment);
+      if (isAborted()) return;
       this.projects = await loadProjects(this.paper.libraryURI);
+      if (isAborted()) return;
       this.readingQueue = await loadReadingQueue(this.paper.libraryURI);
+      if (isAborted()) return;
       if (isFeatureEnabled("autoRelationIndex")) {
         this.relationWatcher = watchRelationIndex(
           this.attachment.libraryID,
@@ -929,6 +967,7 @@ export class ReadingWorkspace {
         panelRatio?: number;
         layout?: LayoutState;
       }>(this.viewName());
+      if (isAborted()) return;
       this.projectID =
         (view?.projectID && this.projects.some((p) => p.id === view.projectID)
           ? view.projectID
@@ -962,22 +1001,21 @@ export class ReadingWorkspace {
       this.note ||= defaultNoteDestination(
         noteDestinationScope(this.attachment),
       );
-      const abort = new (
-        this.panel.ownerDocument.defaultView as any
-      ).AbortController();
       this.document = await loadReadingDocument(
         this.attachment,
         this.adapter,
-        abort.signal,
+        initAbort.signal,
         (m) => this.say(m),
       );
-      if (this.closed) return;
+      if (isAborted()) return;
       this.document = await this.figureTranslation.prepare(
         this.document,
         this.attachment,
-        abort.signal,
+        initAbort.signal,
       );
+      if (isAborted()) return;
       this.articleTranslation = await loadArticleTranslation(this.document);
+      if (isAborted()) return;
       this.articleView.setDocument(this.document, this.articleTranslation);
       this.renderSavedAnnotations();
       this.hydrateReadingHelpers(this.document);
@@ -986,15 +1024,21 @@ export class ReadingWorkspace {
       );
       const saved = view as any;
       this.layoutPDFPosition = saved?.layoutPDFPosition;
-      if (saved?.fontSize) await this.articleView.setFontSize(saved.fontSize);
+      if (saved?.fontSize) {
+        await this.articleView.setFontSize(saved.fontSize);
+        if (isAborted()) return;
+      }
       if (saved?.interleaved) this.articleView.setInterleaved(true, false);
       if (saved?.articlePosition)
         this.articleView.restorePosition(saved.articlePosition);
-      if (saved?.readingFormat === "original")
+      if (saved?.readingFormat === "original") {
         await this.setReadingFormat("original");
+        if (isAborted()) return;
+      }
       this.layout.refit();
       this.say("图文已准备好");
     } catch (error) {
+      if (isAborted()) return;
       this.articleView.showError(
         "图文尚未准备好，可重新读取或使用 MinerU 识别。",
         () => this.load(false),
@@ -1210,8 +1254,14 @@ export class ReadingWorkspace {
     this.navFwdBtn.hidden = !this.navHistory.canForward;
   }
 
+  private isVisibleTab(): boolean {
+    if (this.closed || !this.shell.isConnected) return false;
+    const rect = this.shell.getBoundingClientRect();
+    return rect.width > 0 && rect.height > 0;
+  }
+
   private handleKeyboardShortcut(e: KeyboardEvent): void {
-    if (this.closed || e.defaultPrevented) return;
+    if (!this.isVisibleTab() || e.defaultPrevented) return;
     if (e.key === "Escape") {
       const openMenus = Array.from(
         this.shell.querySelectorAll(
@@ -1630,6 +1680,7 @@ export class ReadingWorkspace {
       generateDraft: (includeAnnotations) => this.generate(includeAnnotations),
       saveLatestAnswer: () => this.saveLatestAnswer(),
       savedAnnotations: this.savedAnnotations,
+      getSavedAnnotations: () => this.savedAnnotations,
       draftIncludeAnnotations: this.draftIncludeAnnotations,
       setDraftIncludeAnnotations: (value) => {
         this.draftIncludeAnnotations = value;
@@ -1740,7 +1791,15 @@ export class ReadingWorkspace {
               itemKey,
             );
             if (item) {
-              void (Zotero as any).LLMForZotero.api.readingWorkspace.open(item);
+              void (async () => {
+                const target = await (
+                  Zotero as any
+                ).LLMForZotero.api.readingWorkspace.open(item);
+                if (target) {
+                  await target.ready;
+                  target.adapter.scrollToViewport(pageIndex, 0, true);
+                }
+              })().catch((e) => this.error(e));
             }
           },
         });
@@ -1820,6 +1879,7 @@ export class ReadingWorkspace {
 
   dispose(): void {
     if (this.closed) return;
+    const wasVisibleTab = this.isVisibleTab();
     this.closed = true;
     for (const info of this.jobs.values()) info.controller.abort();
     this.jobs.clear();
@@ -1835,10 +1895,12 @@ export class ReadingWorkspace {
     this.regionCapture.dispose();
     this.phrasebank.dispose();
     this.skimTriage.dispose();
-    for (const el of Array.from(
-      this.panel.ownerDocument.querySelectorAll(".rw-quick-lookup-card"),
-    )) {
-      if (el) (el as Element).remove();
+    if (wasVisibleTab) {
+      for (const el of Array.from(
+        this.panel.ownerDocument.querySelectorAll(".rw-quick-lookup-card"),
+      )) {
+        if (el) (el as Element).remove();
+      }
     }
     const frame = this.frame;
     frame.classList.remove("rw-original-reader");

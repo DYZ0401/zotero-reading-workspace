@@ -117,7 +117,10 @@ export class PhrasebankDrawer {
       d.documentElement.append(drawer);
       this.drawer = drawer;
       const onEsc = (e: KeyboardEvent) => {
-        if (e.key === "Escape") this.close();
+        if (e.key !== "Escape" || !this.drawer?.isConnected) return;
+        const rect = this.drawer.getBoundingClientRect();
+        if (rect.width <= 0 || rect.height <= 0) return;
+        this.close();
       };
       d.addEventListener("keydown", onEsc, true);
       this.drawerEsc = () => d.removeEventListener("keydown", onEsc, true);
@@ -257,6 +260,11 @@ export class PhrasebankDrawer {
     };
     renderList();
     drawer.append(head, filterRow, list);
+  }
+
+  setTabHidden(hidden: boolean): void {
+    if (this.disposed || !this.drawer) return;
+    this.drawer.hidden = hidden;
   }
 
   dispose(): void {

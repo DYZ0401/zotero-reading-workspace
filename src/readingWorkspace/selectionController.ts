@@ -56,6 +56,7 @@ export interface SelectionControllerContext {
     category: PhraseCategory,
     meta: { translation?: string; sourceTitle?: string; sourceKey?: string },
   ) => Promise<void>;
+  onAnnotationsChange?: (records: readonly NativeAnnotationRecord[]) => void;
 }
 
 /**
@@ -90,6 +91,7 @@ export class SelectionController {
         if (this.ctx.isClosed()) return;
         this.savedAnnotations = records;
         this.renderSavedAnnotations();
+        this.ctx.onAnnotationsChange?.(records);
       },
       (error) => Zotero.logError(error as Error),
     );

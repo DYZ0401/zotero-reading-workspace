@@ -270,8 +270,7 @@ export class ReferencePreviewController {
     );
     if (!resolved) return;
 
-    this.clearHideTimer();
-    this.popover?.remove();
+    this.hidePopover();
 
     const d = this.options.host.ownerDocument;
     const w = d.defaultView!;
@@ -658,12 +657,21 @@ export class ReferencePreviewController {
     );
   }
 
-  dispose(): void {
-    this.disposed = true;
+  setTabHidden(hidden: boolean): void {
+    if (this.disposed || !this.pinTray) return;
+    this.pinTray.hidden = hidden;
+  }
+
+  clearOverlays(): void {
     this.hidePopover();
     this.dragCleanups.splice(0).forEach((fn) => fn());
     this.pinTray?.remove();
     this.pinTray = undefined;
     this.pinned = [];
+  }
+
+  dispose(): void {
+    this.disposed = true;
+    this.clearOverlays();
   }
 }

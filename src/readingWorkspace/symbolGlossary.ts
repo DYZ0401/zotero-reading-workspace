@@ -426,7 +426,10 @@ export class SymbolGlossaryController {
     this.drawer = drawer;
     d.documentElement.append(drawer);
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") this.closeDrawer();
+      if (e.key !== "Escape" || !this.drawer?.isConnected) return;
+      const rect = this.drawer.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
+      this.closeDrawer();
     };
     d.addEventListener("keydown", onEsc, true);
     this.drawerEsc = () => d.removeEventListener("keydown", onEsc, true);
@@ -655,6 +658,11 @@ export class SymbolGlossaryController {
       wrap.append(row, ops);
       list.append(wrap);
     }
+  }
+
+  setTabHidden(hidden: boolean): void {
+    if (this.disposed || !this.drawer) return;
+    this.drawer.hidden = hidden;
   }
 
   dispose(): void {

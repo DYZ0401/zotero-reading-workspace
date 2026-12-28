@@ -525,6 +525,14 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
     assert.isOk(bar && fill, "expected .rw-translation-progress hairline bar");
     assert.isTrue(bar!.hidden, "progress bar should be hidden when idle");
 
+    workspace.articleView.setProgress(0, 5);
+    assert.isFalse(
+      bar!.hidden,
+      "progress bar should stay visible at 0% before batch 1 completes",
+    );
+    assert.equal(bar!.getAttribute("aria-valuenow"), "0");
+    assert.equal(fill!.style.width, "4%");
+
     workspace.articleView.setProgress(2, 5);
     assert.isFalse(bar!.hidden);
     assert.equal(bar!.getAttribute("aria-valuenow"), "40");
@@ -539,5 +547,110 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
     assert.isFalse(bar!.hidden);
     workspace.articleView.clearProgress();
     assert.isTrue(bar!.hidden);
+  });
+
+  it("recovers referencePreview after feature toggle and syncs notes annotation slot without recreating note-editor", async function () {
+    const api = Zotero.LLMForZotero.api.readingWorkspace;
+    const doc = workspace.shell.ownerDocument as Document;
+    const waitUntil = async (fn: () => boolean, label: string) => {
+      const deadline = Date.now() + 10000;
+      while (!fn() && Date.now() < deadline) await Zotero.Promise.delay(30);
+      assert.isTrue(fn(), label);
+    };
+
+    // (a) Toggling hoverReferencePreview off then on clears overlays without permanently disposing
+    workspace.referencePreview.pinCustomImage(
+      "test-pin",
+      "data:image/png;base64,iVBORw0KGgo=",
+      0,
+    );
+    assert.isOk(
+      doc.querySelector(".rw-pin-tray"),
+      "expected pin tray before toggle off",
+    );
+
+    api.setFeatureEnabled("hoverReferencePreview", false);
+    assert.isNull(
+      doc.querySelector(".rw-pin-tray"),
+      "pin tray should clear when hoverReferencePreview is disabled",
+    );
+
+    api.setFeatureEnabled("hoverReferencePreview", true);
+    workspace.referencePreview.pinCustomImage(
+      "test-pin-2",
+      "data:image/png;base64,iVBORw0KGgo=",
+      0,
+    );
+    assert.isOk(
+      doc.querySelector(".rw-pin-tray"),
+      "referencePreview should remain usable after toggling hoverReferencePreview back on",
+    );
+    workspace.referencePreview.clearOverlays();
+    assert.isNull(doc.querySelector(".rw-pin-tray"));
+
+    // (b) Notes tab annotation slot appears/hides reactively without recreating <note-editor>
+    const note = new Zotero.Item("note");
+    note.parentID = parent.id;
+    note.setNote("<h1>Lifecycle Note</h1><p>Content</p>");
+    await note.saveTx();
+
+    workspace.note = note;
+    workspace.togglePanel("note");
+
+    await waitUntil(
+      () => Boolean(workspace.content.querySelector("note-editor")),
+      "expected <note-editor> in Notes tab",
+    );
+    const editorBefore = workspace.content.querySelector("note-editor");
+    const annSlot = workspace.content.querySelector(
+      ".rw-note-ann-slot",
+    ) as HTMLElement | null;
+    assert.isOk(annSlot, "expected .rw-note-ann-slot in Notes research bar");
+    assert.isTrue(
+      annSlot!.hidden,
+      "annotation slot should start hidden with 0 annotations",
+    );
+
+    const targetUnit = workspace.document.units.find(
+      (u: any) => u.translatable !== false && u.locations?.length > 0,
+    );
+    assert.isOk(
+      targetUnit,
+      "expected mapped unit for live annotation slot test",
+    );
+    const quote = targetUnit.quote || "";
+    await workspace.acceptArticleSelection(
+      [targetUnit.blockId],
+      quote,
+      "select",
+    );
+    await workspace.acceptArticleSelection(
+      [targetUnit.blockId],
+      quote,
+      "annotate:highlight:#ffd400",
+    );
+
+    await waitUntil(
+      () => !annSlot!.hidden,
+      "annotation slot should become visible when a native annotation is added",
+    );
+    assert.strictEqual(
+      workspace.content.querySelector("note-editor"),
+      editorBefore,
+      "adding an annotation must not recreate <note-editor>",
+    );
+
+    for (const a of pdf.getAnnotations()) await Zotero.Items.erase(a.id);
+    await waitUntil(
+      () => annSlot!.hidden,
+      "annotation slot should hide again when all native annotations are removed",
+    );
+    assert.strictEqual(
+      workspace.content.querySelector("note-editor"),
+      editorBefore,
+      "removing annotations must not recreate <note-editor>",
+    );
+
+    workspace.togglePanel("read");
   });
 });

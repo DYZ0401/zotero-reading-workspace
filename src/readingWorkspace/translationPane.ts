@@ -654,7 +654,7 @@ export class TranslationPane {
     this.progressBar.hidden = false;
     this.progressBar.setAttribute("aria-valuenow", String(pct));
     this.progressBar.title = `翻译进度 ${Math.max(0, done)}/${total}（${pct}%）`;
-    this.progressFill.style.width = `${pct}%`;
+    this.progressFill.style.width = `${Math.max(4, pct)}%`;
   }
 
   /** Hide and reset the translation progress hairline bar. */

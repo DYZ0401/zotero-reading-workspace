@@ -195,7 +195,10 @@ export class SkimTriageController {
     this.bar = bar;
     this.opts.host.prepend(bar);
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key !== "Escape" || e.defaultPrevented || !this.bar) return;
+      if (e.key !== "Escape" || e.defaultPrevented || !this.bar?.isConnected)
+        return;
+      const rect = this.bar.getBoundingClientRect();
+      if (rect.width <= 0 || rect.height <= 0) return;
       if (
         d.querySelector(
           "details.rw-menu[open], .rw-article-toolbar details[open], .rw-drawer, .rw-find-bar:not([hidden]), .rw-comment-popover, .rw-ref-popover, .rw-annotation-click-menu, .rw-selection-menu",
