@@ -90,7 +90,7 @@ zotero-reading-workspace/
 python3 scripts/install-reading-workspace.py \
   --profile ~/.zotero/zotero/<your-profile>.default \
   --data ~/Zotero \
-  --xpi releases/zotero-reading-workspace-3.9.25-reading.4.xpi \
+  --xpi releases/zotero-reading-workspace-3.9.25-reading.5.xpi \
   --pandoc ~/.zotero/zotero/<your-profile>.default/reading-workspace/runtime/pandoc
 ```
 

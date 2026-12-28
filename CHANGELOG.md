@@ -2,6 +2,17 @@
 
 本项目基于 `yilewang/llm-for-zotero@6a124469`（`v3.9.25`）定制演进，按阶段归档主要版本变更。
 
+## 3.9.25-reading.5
+
+- **核心正确性与多标签生命周期加固**（`c0c97067`、`25140526`）：
+  - 缓存与数据安全：`store.ts` / `settingsView.ts` 按 `libraryURI` 隔离孤儿缓存扫描与清理，避免误删其他 Zotero 文库缓存；`readingTranslation.ts` / `translationController.ts` 新增共享 `matchSidecarUnit` 校验 `preferHashOnly` 与原文/哈希一致，并在 `loadArticleTranslation` 中按唯一 `unit.quote` 恢复位移 `blockId`；`pdf2zh.ts` 采用 RFC-4180 CSV 转义导出术语表；`referenceParser.ts` 对非 DOI OpenAlex 标题检索增加标题相似度与年份（`±1` 年）验真。
+  - 翻译与速查可靠性：`translationController.ts` 修复 `existingLayoutPDF` 的 `中文译文` 与 `availableLayoutPDFs().dual` 回退（排除 `translationScore` 对双语/对照返回 `-1` 的误过滤），按本次 `ids` 限定进度分母、追踪 `force` 运行完成数并在首批次前即显示 `0%` 进度（`translationPane.ts` `aria-valuenow` 保持精确、`width` 至少 `4%`）；`quickLookup.ts` 在取消时立即抛 `已取消任务`，且隔离运行时不可用时不掩盖上游翻译错误。
+  - 多标签 UI 生命周期与同步：`referencePreview.ts` / `workspace.ts` 切换关闭 `hoverReferencePreview` 改用 `clearOverlays()` 可恢复且在 `showForToken()` 前先 `hidePopover()` 消除监听器泄漏；新增 `isVisibleTab()`、`ResizeObserver` + `setTabHidden()` 及可见态 `Esc` 守卫隔离多标签快捷键与浮层，关闭后台标签不销毁活动标签的 `.rw-quick-lookup-card`；`initialize()` 接入 `AbortController` 并在各 `await` 后与 `catch` 中守卫已关闭状态；跨论文矩阵 `[p.N]` 跳转等待目标 `ready` 后定位页码；`selectionController.ts` / `notesView.ts` 新增 `.rw-note-ann-slot` 与 `syncNotesAnnotationSlot()` 实时同步标注入口而不重建 `<note-editor>`。
+- **体验打磨、无障碍对比度与回归测试加固**（`adc29150`、`92f0b274`）：
+  - `workspace.css` 修复窄窗（`860px`）下「30 秒速览分诊」标题竖排挤压（改为 `flex-wrap` + `white-space: nowrap`），补齐 `.rw-note-ann-slot` `6px` 间距与 `[hidden]` 折叠规则；修复暗色模式 WCAG AA 对比度（暗色主色 `--rw-accent: #2b7b71` 白字 `5.03:1`、非实心强调文字 `--rw-badge-ink` `9.93:1`、`--rw-ink-faint` 亮/暗 `4.76:1`/`5.18:1`）。
+  - 统一 7 个浮层/菜单/抽屉/速览模块的捕获阶段 `Escape` 分层（`preventDefault`/`stopPropagation` + 更高层浮层让位，补齐 `skimTriage` 4 个缺失选择器）；`notesView.ts` 在全部子项隐藏时折叠 `.rw-note-research-bar` 消除残留空边栏；`quickLookup.ts` / `regionCapture.ts` 统一使用无边框 SVG `setCloseButtonIcon`；`translationSelection.ts` 精译提示改为中性「通过当前 Agent 精译所选句组」；`symbolGlossary.ts` 保留 `drawerQuery` 搜索过滤；加固 `interaction.workflow.test.ts`（`n.annotationType === type` 消除水合竞态）与 `features.workflow.test.ts`（`try/finally` 清理临时笔记及研究工具栏显隐断言）。
+- **全量验证与打包审计**：全部 6 项静态门禁（`typecheck`、`check:architecture`、`check:cycles`、`check:unused-code`、`check:pref-classification` 243 项偏好、`lint:check`）、16 套 Node 单测（**195/195**）、Python Word 导出单测（**7/7**）与全部 6 套隔离 Zotero 11.0 原生工作流（**70/70**，`translation` 含 2 项按规约跳过的在线 API 可选用例：`annotation` 17/17、`features` 7/7、`interaction` 16/16、`quality` 4/4、`translation` 9/9、`workflow` 17/17）全部通过；安装包 `releases/zotero-reading-workspace-3.9.25-reading.5.xpi`（`4,901,657` 字节，198 文件，SHA-256 `670537e92152fcd008b30fd3cdb730107b8afd385bcd37127c87648655163381`）。
+
 ## 3.9.25-reading.4
 
 - **Zotero 10/11 原生语义设计令牌与全界面视觉系统统一**（参考 `zotero-style` / `Ethereal Style`、`zotero-better-notes`、`zotero-pdf-translate`、`Semantic Reader`、`Obsidian PDF++` 与 `ReadPaper` / `alphaXiv` 模式，`src/readingWorkspace/workspace.css`、`src/readingWorkspace/index.ts`）：在 `.rw-shell`、`.rw-panel` 及所有浮层根节点统一 `--rw-*` 语义令牌（移除 Zotero 10 未定义的 `--stroke-secondary`，改为 `--color-panedivider` / `--color-border` 回退）；收口两层顶栏、分组细线分隔、自定义折叠箭头、分段标签、着色 `.rw-interleaved-source`、触感标注色块悬停/当前态光环、`.rw-unit-pending::before` 骨架流光动画（`@keyframes rw-shimmer`，兼顾 `@media (prefers-reduced-motion: reduce)`）、精致浮层/抽屉/画中画/速览条/证据矩阵表格与窄窗响应式规则，并将统一 `@media (prefers-color-scheme: dark)` 置于文末；同步优化 `#rw-reader-iframe-style` 中原生 PDF 阅读器「工作区」按钮与选文浮层的令牌与焦点态（保持既有几何尺寸与 `[hidden]` 强制隐藏）。
