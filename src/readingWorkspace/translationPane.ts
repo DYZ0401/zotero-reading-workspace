@@ -5,9 +5,10 @@ import {
   type PDFViewport,
 } from "./scrollSync";
 import { renderSafeMarkdown } from "./render";
-import { pluginStylesheetHref } from "../utils/pluginReload";
+import { pluginStylesheetHref } from "./host/fsHost";
 import { renderArticleText, applyUnitTypography } from "./articleText";
-import { copyTextToClipboard } from "../modules/contextPanel/clipboard";
+import { copyTextToClipboard } from "./host/noteHost";
+import { getReaderIframeWindow } from "./zoteroInternals";
 import { ScrollMotion } from "./scrollMotion";
 import { selectionScrollTarget } from "./selectionScroll";
 import {
@@ -384,7 +385,8 @@ export class TranslationPane {
       const target = event.target as Node | null;
       if (
         target?.ownerDocument === source.pdfWindow?.document ||
-        target?.ownerDocument === source.reader._iframeWindow?.document ||
+        target?.ownerDocument ===
+          getReaderIframeWindow(source.reader)?.document ||
         event.composedPath().includes(source.host)
       )
         return;

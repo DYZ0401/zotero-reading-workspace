@@ -1,4 +1,5 @@
 import { nativeObject, selectNativeNode } from "./noteSyntax";
+import { unwrapXray } from "./zoteroInternals";
 
 /** Preserve native KaTeX, LaTeX source and note serialization while editing. */
 export function installLiveMath(view: any, win: Window): () => void {
@@ -22,11 +23,11 @@ export function installLiveMath(view: any, win: Window): () => void {
     if (!original) continue;
     const factory = cu.exportFunction(
       (wrappedNode: any, wrappedView: any, wrappedPos: any) => {
-        const math = cu.waiveXrays(
+        const math = unwrapXray(
           original(
-            cu.waiveXrays(wrappedNode),
-            cu.waiveXrays(wrappedView),
-            cu.waiveXrays(wrappedPos),
+            unwrapXray(wrappedNode),
+            unwrapXray(wrappedView),
+            unwrapXray(wrappedPos),
           ),
         );
         const methods = {
@@ -37,7 +38,7 @@ export function installLiveMath(view: any, win: Window): () => void {
         math.dom.dataset.rwLiveMath = "true";
         active.set(math, methods);
         math.dispatchInner = cu.exportFunction((tr: any) => {
-          methods.dispatch.call(math, cu.waiveXrays(tr));
+          methods.dispatch.call(math, unwrapXray(tr));
           const node = view.state.doc.nodeAt(math._getPos());
           if (node) math._node = node;
           math.renderMath();

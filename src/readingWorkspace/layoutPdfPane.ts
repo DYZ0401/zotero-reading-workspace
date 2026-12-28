@@ -1,5 +1,10 @@
 import { ReaderAdapter, type PDFViewState } from "./readerAdapter";
 import { PDFScrollSync, type PDFScrollMode } from "./scrollSync";
+import {
+  getReaderIframeWindow,
+  openPreviewReaderInHost,
+  unwrapXray,
+} from "./zoteroInternals";
 
 /** A native, read-only PDF2zh view. No text matching or translation requests. */
 export class LayoutPDFPane {
@@ -81,7 +86,7 @@ export class LayoutPDFPane {
     for (let n = 0; n < 200; n++) {
       if (this.disposed) throw new Error("工作区已关闭");
       if (
-        typeof (frame as any).contentWindow?.wrappedJSObject?.createReader ===
+        typeof unwrapXray((frame as any).contentWindow)?.createReader ===
         "function"
       )
         break;
@@ -91,25 +96,21 @@ export class LayoutPDFPane {
     const reader = await (Zotero.Reader as any).openPreview(item.id, frame);
     this.reader = reader;
     if (this.disposed) throw new Error("工作区已关闭");
-    const base = Object.getPrototypeOf(Object.getPrototypeOf(reader));
-    if (!base?._open) throw new Error("当前 Zotero 版本不支持版式阅读器");
-    reader._window = d.defaultView;
-    reader._sidebarOpen = false;
     this.popups = (d as any).createXULElement("popupset");
     d.documentElement.append(this.popups!);
-    reader._popupset = this.popups;
     // Marker used by the workspace's Reader event bridge, not an annotation writer.
     reader.__readingWorkspaceTranslation = this;
     if (
-      (await base._open.call(reader, {
+      !(await openPreviewReaderInHost(reader, {
+        window: d.defaultView,
+        popupset: this.popups,
         state: {
           pageIndex: 0,
           scale: "page-width",
           scrollMode: 0,
           spreadMode: 0,
         },
-        preview: false,
-      })) === false
+      }))
     )
       throw new Error("无法打开已有译文 PDF");
     const adapter = new ReaderAdapter(reader);
@@ -117,10 +118,13 @@ export class LayoutPDFPane {
     this.item = item;
     await adapter.page(0);
     if (this.disposed) throw new Error("工作区已关闭");
-    const style = reader._iframeWindow.document.createElement("style");
-    style.textContent =
-      "#reader-ui .toolbar,#reader-ui #sidebarContainer,#reader-ui .sidebar-resizer{display:none!important}#split-view,.split-view{top:0!important;inset-inline-start:0!important}";
-    reader._iframeWindow.document.head.append(style);
+    const readerWin = getReaderIframeWindow(reader);
+    if (readerWin?.document?.head) {
+      const style = readerWin.document.createElement("style");
+      style.textContent =
+        "#reader-ui .toolbar,#reader-ui #sidebarContainer,#reader-ui .sidebar-resizer{display:none!important}#split-view,.split-view{top:0!important;inset-inline-start:0!important}";
+      readerWin.document.head.append(style);
+    }
     adapter.onViewport((_p, _t, v) => this.sync.receive("translated", v));
     adapter.onNavigationIntent(() => this.input("translated"));
     this.updatePause();

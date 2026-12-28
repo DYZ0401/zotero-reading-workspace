@@ -1,17 +1,18 @@
-import { getEffectiveCodexAppServerBinaryPath } from "../codexAppServer/binaryPath";
-import { getAntigravityBinaryPathPref } from "../antigravity/prefs";
 import {
+  getAntigravityBinaryPathPref,
   getClaudeBridgeMode,
   getClaudeBridgeNodePathPref,
   getClaudeBridgeUrl,
   getClaudeCliPathPref,
-} from "../claudeCode/prefs";
-import { readRuntimeEnvValue } from "../utils/childProcessEnvironment";
-import { getIOUtils, pathExists } from "../utils/geckoFs";
+  getEffectiveCodexAppServerBinaryPath,
+} from "./host/agentHost";
 import {
+  getIOUtils,
   getRuntimePlatformInfo,
+  pathExists,
+  readRuntimeEnvValue,
   type RuntimePlatform,
-} from "../utils/runtimePlatform";
+} from "./host/fsHost";
 import { getReadingAgentSystem, type ReadingAgentSystem } from "./featureFlags";
 import {
   activePDF2zhAI,

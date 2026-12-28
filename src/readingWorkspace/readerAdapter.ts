@@ -13,6 +13,19 @@ import { ScrollMotion } from "./scrollMotion";
 import { selectionScrollTarget } from "./selectionScroll";
 import { nativeRangesForAnchor } from "./nativeSelection";
 import type { NativeAnnotationRecord } from "./annotationProjection";
+import {
+  cloneToContent,
+  getPdfPages,
+  getPdfViewIframeWindow,
+  getPrimaryPdfView,
+  getReaderIframe,
+  getReaderIframeWindow,
+  getReaderInitPromise,
+  getReaderSelectionRanges,
+  isReaderClosed,
+  isReaderReadOnly,
+  unwrapXray as unwrap,
+} from "./zoteroInternals";
 
 export interface PDFViewState {
   pageIndex: number;
@@ -51,15 +64,6 @@ function stablePosition(value: unknown): string {
           )
         : part;
   return JSON.stringify(ordered(value));
-}
-
-function unwrap<T>(value: T): T {
-  if (!value) return value;
-  try {
-    return (globalThis as any).Components.utils.waiveXrays(value);
-  } catch {
-    return (value as any)?.wrappedJSObject || value;
-  }
 }
 
 /** Private Reader/PDF.js access is contained here and guarded at every boundary. */
@@ -106,13 +110,13 @@ export class ReaderAdapter {
     }
   }
   get host(): HTMLElement {
-    const frame = this.reader._iframe as HTMLElement | undefined;
+    const frame = getReaderIframe(this.reader);
     if (!frame?.parentElement)
       throw new Error("当前 Zotero 阅读器结构不兼容，无法打开双语面板。");
     return frame;
   }
   get pdfWindow(): any {
-    return unwrap(this.reader._internalReader?._primaryView?._iframeWindow);
+    return getPdfViewIframeWindow(getPrimaryPdfView(this.reader));
   }
   get pdfViewer(): any {
     return this.pdfWindow?.PDFViewerApplication?.pdfViewer;
@@ -128,14 +132,16 @@ export class ReaderAdapter {
     rotation = Number(page.rotate) || 0,
     scale = 1,
   ): any {
-    const options = new this.pdfWindow.Object();
-    Object.assign(options, {
-      scale,
-      rotation,
-      offsetX: 0,
-      offsetY: 0,
-      dontFlip: false,
-    });
+    const options = cloneToContent(
+      {
+        scale,
+        rotation,
+        offsetX: 0,
+        offsetY: 0,
+        dontFlip: false,
+      },
+      this.pdfWindow,
+    );
     const viewport = unwrap(page.getViewport(options));
     if (!(Number(viewport?.width) > 0 && Number(viewport?.height) > 0))
       throw new Error("PDF 坐标转换不可用，未保存对应或修改标注。");
@@ -520,7 +526,7 @@ export class ReaderAdapter {
     container.scrollTop = top;
   }
   private layoutFrame(): Promise<void> {
-    const win = this.reader._iframe?.ownerDocument?.defaultView as
+    const win = getReaderIframe(this.reader)?.ownerDocument?.defaultView as
       | Window
       | undefined;
     if (this.disposed || !win) return Promise.resolve();
@@ -741,12 +747,12 @@ export class ReaderAdapter {
   }
   clearSelection(): void {
     this.linkedSelectionKey = "";
-    const view = unwrap(this.reader._internalReader?._primaryView);
+    const view = getPrimaryPdfView(this.reader);
     // The Reader shell and its annotation state exist before PDFView receives
     // webviewerloaded. Native clearSelection dereferences _iframeWindow even
     // when it is still null; there cannot be a native DOM selection yet.
-    const win = unwrap(view?._iframeWindow);
-    if (!win || win.closed) return;
+    const win = getPdfViewIframeWindow(view);
+    if (!win) return;
     view?.clearSelection?.();
     view?._render?.();
   }
@@ -756,7 +762,7 @@ export class ReaderAdapter {
   ): Promise<any> {
     const deadline = Date.now() + maximumWait;
     const check = () => {
-      if (this.disposed || this.reader._isTabClosed || !current())
+      if (this.disposed || isReaderClosed(this.reader) || !current())
         throw new Error("选区已改变或阅读器已关闭，未保存标注。");
       if (Date.now() >= deadline)
         throw new Error("原文尚未加载完成，请稍后重试。");
@@ -786,27 +792,26 @@ export class ReaderAdapter {
       if (failed) throw failure;
     };
     check();
-    await wait(this.reader._initPromise);
-    const view = unwrap(this.reader._internalReader?._primaryView);
+    await wait(getReaderInitPromise(this.reader));
+    const view = getPrimaryPdfView(this.reader);
     if (!view) throw new Error("原文标注接口尚未就绪，请稍后重试。");
     // PDFView resolves this only in documentinit, after its initial page/zoom
     // have been restored. Reader._initPromise alone only readies the shell.
     await wait(view.initializedPromise);
     check();
     if (
-      view !== unwrap(this.reader._internalReader?._primaryView) ||
-      !view._iframeWindow ||
-      view._iframeWindow.closed
+      view !== getPrimaryPdfView(this.reader) ||
+      !getPdfViewIframeWindow(view)
     )
       throw new Error("原文阅读器尚未就绪或已改变，请稍后重试。");
     return view;
   }
   get hasNativeSelection(): boolean {
-    const view = unwrap(this.reader._internalReader?._primaryView);
+    const view = getPrimaryPdfView(this.reader);
     if (typeof view?.getSelectionPosition === "function")
       return Boolean(view.getSelectionPosition());
     return Boolean(
-      view?._selectionRanges?.some((range: any) => !range.collapsed),
+      getReaderSelectionRanges(view)?.some((range: any) => !range.collapsed),
     );
   }
   private nativeSelectionKey(annotation: any): string {
@@ -819,14 +824,13 @@ export class ReaderAdapter {
     );
   }
   isCurrentSelection(annotation: any): boolean {
-    const view = unwrap(this.reader._internalReader?._primaryView);
+    const view = getPrimaryPdfView(this.reader);
     if (!this.hasNativeSelection) return false;
-    if (typeof view._getAnnotationFromSelectionRanges !== "function")
+    if (typeof view?._getAnnotationFromSelectionRanges !== "function")
       return false;
-    const current = view._getAnnotationFromSelectionRanges(
-      view._selectionRanges,
-      "highlight",
-    );
+    const ranges = getReaderSelectionRanges(view);
+    if (!ranges) return false;
+    const current = view._getAnnotationFromSelectionRanges(ranges, "highlight");
     return Boolean(
       current &&
       this.nativeSelectionKey(current) === this.nativeSelectionKey(annotation),
@@ -866,7 +870,7 @@ export class ReaderAdapter {
       if (!current() || this.disposed) return false;
       await view._ensureBasicPageData(index);
     }
-    const ranges = nativeRangesForAnchor(anchor, view._pdfPages);
+    const ranges = nativeRangesForAnchor(anchor, getPdfPages(view));
     if (!ranges || !current() || this.disposed) return false;
     // Parse in the Reader realm so native annotation code receives ordinary
     // arrays rather than extension-compartment wrappers. This never focuses
@@ -920,8 +924,7 @@ export class ReaderAdapter {
       if (
         !attachment.isEditable() ||
         (Zotero.Libraries.get(libraryID) as any)?.editable === false ||
-        this.reader._isReadOnly?.() ||
-        unwrap(this.reader._internalReader)?._state?.readOnly
+        isReaderReadOnly(this.reader)
       )
         throw new Error("当前原文或文库只读，无法保存标注。");
       return attachment;
@@ -953,7 +956,7 @@ export class ReaderAdapter {
         await view._ensureBasicPageData(index);
       }
       check();
-      const ranges = nativeRangesForAnchor(snapshot, view._pdfPages);
+      const ranges = nativeRangesForAnchor(snapshot, getPdfPages(view));
       if (!ranges)
         throw new Error("这段无法可靠对应原文，请在原文确认选区后标注。");
       // Native conversion provides the actual source text, page label,
@@ -1108,8 +1111,7 @@ export class ReaderAdapter {
       if (
         !attachment.isEditable() ||
         (Zotero.Libraries.get(libraryID) as any)?.editable === false ||
-        this.reader._isReadOnly?.() ||
-        unwrap(this.reader._internalReader)?._state?.readOnly
+        isReaderReadOnly(this.reader)
       )
         throw new Error("当前原文或文库只读，无法取消标注。");
       const item = attachment
@@ -1175,8 +1177,9 @@ export class ReaderAdapter {
         await view._ensureBasicPageData(index);
       }
       check();
-      const selected = nativeRangesForAnchor(snapshot, view._pdfPages),
-        marked = nativeRangesForAnchor(annotationAnchor, view._pdfPages);
+      const pages = getPdfPages(view);
+      const selected = nativeRangesForAnchor(snapshot, pages),
+        marked = nativeRangesForAnchor(annotationAnchor, pages);
       if (
         !selected ||
         !marked ||
@@ -1234,8 +1237,7 @@ export class ReaderAdapter {
     if (
       !attachment.isEditable() ||
       (Zotero.Libraries.get(attachment.libraryID) as any)?.editable === false ||
-      this.reader._isReadOnly?.() ||
-      unwrap(this.reader._internalReader)?._state?.readOnly
+      isReaderReadOnly(this.reader)
     )
       throw new Error("当前原文或文库只读，无法保存批注。");
     const updated = await Zotero.DB.executeTransaction(async () => {
@@ -1297,21 +1299,25 @@ export class ReaderAdapter {
         y;
     if (!(w > 0 && h > 0)) throw new Error("原图区域不可用");
     const scale = Math.min(2, Math.sqrt(3000000 / (w * h)));
-    const options = new this.pdfWindow.Object();
-    Object.assign(options, {
-      scale,
-      rotation: page.rotate || 0,
-      offsetX: -x * scale,
-      offsetY: -y * scale,
-    });
+    const options = cloneToContent(
+      {
+        scale,
+        rotation: page.rotate || 0,
+        offsetX: -x * scale,
+        offsetY: -y * scale,
+      },
+      this.pdfWindow,
+    );
     const canvas = this.pdfWindow.document.createElement("canvas");
     canvas.width = Math.ceil(w * scale);
     canvas.height = Math.ceil(h * scale);
-    const render = new this.pdfWindow.Object();
-    Object.assign(render, {
-      canvasContext: canvas.getContext("2d"),
-      viewport: unwrap(page.getViewport(options)),
-    });
+    const render = cloneToContent(
+      {
+        canvasContext: canvas.getContext("2d"),
+        viewport: unwrap(page.getViewport(options)),
+      },
+      this.pdfWindow,
+    );
     await unwrap(page.render(render)).promise;
     return canvas.toDataURL("image/png");
   }
@@ -1383,7 +1389,8 @@ export class ReaderAdapter {
       this.noteNavigationIntent();
     };
     container.addEventListener("scroll", listener, { passive: true });
-    const documents = [win.document, this.reader._iframeWindow.document];
+    const readerDoc = getReaderIframeWindow(this.reader)?.document;
+    const documents = readerDoc ? [win.document, readerDoc] : [win.document];
     for (const doc of documents)
       for (const type of ["wheel", "pointerdown", "mousedown", "keydown"])
         doc.addEventListener(type, input, { capture: true, passive: true });
@@ -1396,7 +1403,7 @@ export class ReaderAdapter {
     });
   }
   onSelectionPopup(callback: (popup?: any) => void): void {
-    const view = unwrap(this.reader._internalReader?._primaryView);
+    const view = getPrimaryPdfView(this.reader);
     if (typeof view?._onSetSelectionPopup !== "function")
       throw new Error("当前 Zotero 版本不支持译文选区菜单。");
     const original = view._onSetSelectionPopup;

@@ -4,7 +4,7 @@ import {
   noteDestinationTitle,
   setDefaultNoteDestination,
   validNoteDestination,
-} from "../services/notes/noteDestination";
+} from "./host/noteHost";
 import { html, menuDetails } from "./dom";
 import { exportMarkdown, exportWord } from "./exporting";
 import { isFeatureEnabled } from "./featureFlags";

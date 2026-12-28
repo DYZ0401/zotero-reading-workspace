@@ -5,6 +5,11 @@ import { appendAnswer } from "./notes";
 import type { ReaderAdapter } from "./readerAdapter";
 import type { ReadingFigure } from "./draftFigures";
 import type { SourceAnchor } from "./types";
+import {
+  getActivePdfView,
+  getPdfViewIframeWindow,
+  getReaderIframeWindow,
+} from "./zoteroInternals";
 
 function dataUrlToPngBytes(dataUrl: string): Uint8Array {
   const idx = dataUrl.indexOf("base64,");
@@ -188,7 +193,10 @@ export class RegionCaptureController {
     // Map client screen rect into normalized [0..1000] PDF page coordinates.
     let normBox: [number, number, number, number];
     if (pageRect && pageRect.width > 10 && pageRect.height > 10) {
-      const iframeWin = adapter.pdfWindow || adapter.reader?._iframeWindow;
+      const iframeWin =
+        adapter.pdfWindow ||
+        getPdfViewIframeWindow(getActivePdfView(adapter.reader)) ||
+        getReaderIframeWindow(adapter.reader);
       const iframeRect = iframeWin?.frameElement?.getBoundingClientRect?.();
       const offsetX = iframeRect ? iframeRect.left : 0;
       const offsetY = iframeRect ? iframeRect.top : 0;

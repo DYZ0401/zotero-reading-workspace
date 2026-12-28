@@ -1,15 +1,14 @@
 import {
-  readNativeNoteHtml,
-  persistVerifiedNoteHtml,
-  persistEditorNoteHtml,
-  createFinalizedZoteroNote,
-} from "../services/notePersistence";
-import {
   buildCitationChipHtml,
+  createFinalizedZoteroNote,
+  expandNewCitationTokens,
   mergeNoteCitationItems,
-} from "../utils/noteCitations";
-import { renderRawNoteHtml } from "../services/notes/noteRendering";
-import { expandNewCitationTokens } from "../services/notes/noteCitations";
+  persistEditorNoteHtml,
+  persistVerifiedNoteHtml,
+  readNativeNoteHtml,
+  renderRawNoteHtml,
+} from "./host/noteHost";
+import { getNoteEditorInstance } from "./zoteroInternals";
 import {
   appendToNote,
   excerptHTML,
@@ -380,7 +379,7 @@ export async function toggleMarkdown(
       "Markdown 源码编辑需要 Better Notes；原生富文本仍可正常使用。",
     );
   const editor = element
-    ? (element as any)._editorInstance
+    ? getNoteEditorInstance(element)
     : await api.getEditorInstance(note.id);
   if (!editor) throw new Error("请先打开此笔记编辑器。");
   if (element) await setNativeNoteMode(element, !api.isMarkdownMode(editor));

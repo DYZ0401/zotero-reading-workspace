@@ -1,6 +1,6 @@
 import { unzipSync, strFromU8 } from "fflate";
-import { readFileBytes } from "../utils/geckoFs";
-import { hashMineruBytes } from "../services/mineru/mineruCheckpoint";
+import { readFileBytes } from "./host/fsHost";
+import { hashMineruBytes } from "./host/mineruHost";
 import { getSetting } from "./providers";
 import { READING_SECTIONS } from "./noteModel";
 import { buildReadingDraftPrompt, parseCustomReadingSections } from "./prompts";

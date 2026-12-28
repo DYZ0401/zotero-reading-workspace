@@ -12,12 +12,12 @@ import {
 } from "./articleLayout";
 import { checkExport, exportStep, printLocalPDF } from "./localPdfPrinter";
 import {
-  readFileBytes,
-  writeFileBytes,
   ensureDir,
   getIOUtils,
-} from "../utils/geckoFs";
-import { joinLocalPath } from "../utils/localPath";
+  joinLocalPath,
+  readFileBytes,
+  writeFileBytes,
+} from "./host/fsHost";
 import type { ReadingDocument, SourceBlock } from "./types";
 import type { ArticleTranslation } from "./readingTranslation";
 import type { ReaderAdapter } from "./readerAdapter";

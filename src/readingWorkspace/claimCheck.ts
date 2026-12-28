@@ -4,6 +4,7 @@ import { buildClaimCheckPrompt } from "./prompts";
 import { appendAnswer, pdfURI } from "./notes";
 import { renderSafeMarkdown } from "./render";
 import type { ReadingDocument, ReadingUnit } from "./types";
+import { getNoteEditorView } from "./zoteroInternals";
 
 export interface EvidencePassage {
   unitId: string;
@@ -82,7 +83,7 @@ export function findEvidenceUnits(
 /** Read currently selected text from Zotero's native ProseMirror note editor if available. */
 export function readSelectedNoteClaim(editor: HTMLElement): string {
   try {
-    const state = (editor as any)?._editorInstance?._editorCore?.view?.state;
+    const state = getNoteEditorView(editor)?.state;
     if (state?.selection && !state.selection.empty) {
       const selected = state.doc.textBetween(
         state.selection.from,

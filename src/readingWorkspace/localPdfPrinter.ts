@@ -1,10 +1,10 @@
-import { getIOUtils } from "../utils/geckoFs";
-import { getSetting } from "./providers";
 import {
+  getIOUtils,
   loadGeckoSubprocess,
   readGeckoSubprocessPipe,
   type GeckoSubprocessProcess,
-} from "../utils/geckoSubprocess";
+} from "./host/fsHost";
+import { getSetting } from "./providers";
 
 export function checkExport(signal: AbortSignal) {
   if (signal.aborted) throw new Error("已取消导出");

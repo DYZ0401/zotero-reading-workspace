@@ -1,11 +1,15 @@
 import css from "./workspace.css";
 import {
   chooseNoteDestination,
+  copyTextToClipboard,
   defaultNoteDestination,
   noteDestinationScope,
   noteDestinationTitle,
+  prepareNoteEditorClose,
+  readNativeNoteHtml,
   setDefaultNoteDestination,
-} from "../services/notes/noteDestination";
+} from "./host/noteHost";
+import { getNoteEditorInstance } from "./zoteroInternals";
 import { ReaderAdapter, type PDFViewState } from "./readerAdapter";
 import {
   loadDocument,
@@ -55,11 +59,6 @@ import {
   createWorkspaceNote,
   pdfURI,
 } from "./notes";
-import { copyTextToClipboard } from "../modules/contextPanel/clipboard";
-import {
-  readNativeNoteHtml,
-  prepareNoteEditorClose,
-} from "../services/notePersistence";
 import {
   EmbeddedAgent,
   readingAgentLabel,
@@ -1441,7 +1440,7 @@ export class ReadingWorkspace {
     for (const editor of Array.from(
       this.content.querySelectorAll("note-editor"),
     )) {
-      prepareNoteEditorClose((editor as any)._editorInstance);
+      prepareNoteEditorClose(getNoteEditorInstance(editor));
       (editor as any).destroy?.();
     }
     this.content.replaceChildren();
@@ -2309,7 +2308,7 @@ export class ReadingWorkspace {
     for (const editor of Array.from(
       this.panel.querySelectorAll("note-editor"),
     )) {
-      prepareNoteEditorClose((editor as any)._editorInstance);
+      prepareNoteEditorClose(getNoteEditorInstance(editor));
       (editor as any).destroy?.();
     }
     this.panel.remove();

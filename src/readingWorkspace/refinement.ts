@@ -1,14 +1,14 @@
 import {
-  runCodexAppServerTurnOnCachedProcess,
+  createClaudeBridgeCompletion,
   extractCodexAppServerThreadId,
   extractCodexAppServerTurnId,
+  getAntigravityRuntimeModelPref,
+  getClaudeRuntimeModelPref,
+  getCodexRuntimeModelPref,
+  resolveSharedCodexAppServerPath,
+  runCodexAppServerTurnOnCachedProcess,
   waitForCodexAppServerTurnCompletion,
-} from "../utils/codexAppServerProcess";
-import { resolveSharedCodexAppServerPath } from "../codexAppServer/binaryPath";
-import { getCodexRuntimeModelPref } from "../codexAppServer/prefs";
-import { getAntigravityRuntimeModelPref } from "../antigravity/prefs";
-import { getClaudeRuntimeModelPref } from "../claudeCode/prefs";
-import { createClaudeBridgeCompletion } from "../claudeCode/structuredCompletion";
+} from "./host/agentHost";
 import { runAntigravityIsolatedTask } from "./antigravityTask";
 import { getReadingAgentSystem } from "./featureFlags";
 import { REFINEMENT_SYSTEM_PROMPT } from "./prompts";

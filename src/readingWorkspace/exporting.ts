@@ -1,13 +1,13 @@
 import { config } from "../../package.json";
-import { readNativeNoteHtml } from "../services/notePersistence";
 import {
-  readFileBytes,
-  writeFileBytes,
   ensureDir,
   getIOUtils,
-} from "../utils/geckoFs";
-import { joinLocalPath } from "../utils/localPath";
-import { loadGeckoSubprocess } from "../utils/geckoSubprocess";
+  joinLocalPath,
+  loadGeckoSubprocess,
+  readFileBytes,
+  writeFileBytes,
+} from "./host/fsHost";
+import { readNativeNoteHtml } from "./host/noteHost";
 import { fingerprint } from "./document";
 import { workspaceDir, writeJSON } from "./store";
 import { getSetting } from "./providers";

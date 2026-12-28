@@ -1,16 +1,18 @@
+import { unwrapXray } from "./zoteroInternals";
+
 /** Small native-schema transactions for CommonMark/GFM and Typora math. */
 export function nativeObject(
   view: any,
   values: Record<string, unknown> = {},
 ): any {
   const win = view.dom.ownerDocument.defaultView;
-  const result = new (win.wrappedJSObject || win).Object();
+  const result = new (unwrapXray(win) as any).Object();
   for (const [key, value] of Object.entries(values)) result[key] = value;
   return result;
 }
 export function nativeArray(view: any, values: any[]): any {
   const win = view.dom.ownerDocument.defaultView;
-  const result = new (win.wrappedJSObject || win).Array();
+  const result = new (unwrapXray(win) as any).Array();
   for (const value of values) result.push(value);
   return result;
 }
@@ -18,7 +20,7 @@ export function textBeforeCursor(cursor: any): { text: string; from: number } {
   let text = "";
   let from = cursor.start();
   cursor.parent.forEach((wrapped: any, offset: number) => {
-    const node = (globalThis as any).Components.utils.waiveXrays(wrapped);
+    const node = unwrapXray(wrapped);
     if (offset >= cursor.parentOffset) return;
     if (node.isText) text += node.text.slice(0, cursor.parentOffset - offset);
     else {

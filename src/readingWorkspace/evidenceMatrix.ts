@@ -1,5 +1,4 @@
-import { createFinalizedZoteroNote } from "../services/notePersistence";
-import { renderRawNoteHtml } from "../services/notes/noteRendering";
+import { createFinalizedZoteroNote, renderRawNoteHtml } from "./host/noteHost";
 import { runIsolatedTask } from "./agentBridge";
 import { fingerprint } from "./document";
 import {

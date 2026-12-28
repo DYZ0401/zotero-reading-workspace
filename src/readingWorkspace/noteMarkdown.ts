@@ -7,6 +7,12 @@ import {
   textBeforeCursor,
 } from "./noteSyntax";
 import { installLiveMath } from "./noteMath";
+import {
+  getNoteEditorIframeWindow,
+  getNoteEditorInstance,
+  getNoteEditorView,
+  unwrapXray,
+} from "./zoteroInternals";
 
 /** Keep Markdown shortcuts inside the native editor, including table cells.
  * Native input rules handle normal keystrokes. This adapter handles text
@@ -14,8 +20,7 @@ import { installLiveMath } from "./noteMath";
  * It never reparses the note HTML, so citations, images and native undo survive.
  */
 export function nativeEditorView(editor: any): any {
-  return editor?._iframeWindow?.wrappedJSObject?._currentEditorInstance
-    ?._editorCore?.view;
+  return getNoteEditorView(editor);
 }
 
 function inlineRule(text: string) {
@@ -81,7 +86,7 @@ export function applyPendingMarkdown(
     // Inline atoms (citations, math, images) must never be treated as markup.
     let atom = false;
     pending.doc.nodesBetween(from, cursor.pos, (node: any) => {
-      node = (globalThis as any).Components.utils.waiveXrays(node);
+      node = unwrapXray(node);
       if (node.isAtom && !node.isText) atom = true;
     });
     if (atom) return false;
@@ -104,7 +109,7 @@ export function applyPendingMarkdown(
   if (rules) {
     // Native undo executes in the iframe and cannot read a chrome object.
     const win = view.dom.ownerDocument.defaultView;
-    const meta = new (win.wrappedJSObject || win).Object();
+    const meta = new (unwrapXray(win) as any).Object();
     meta.transform = tr;
     meta.from = input?.from ?? cursor.pos;
     meta.to = input?.to ?? cursor.pos;
@@ -146,10 +151,10 @@ export function installLiveMarkdown(element: MarkdownEditorElement): void {
   element.rwMarkdownReady = (async () => {
     const deadline = Date.now() + 15000;
     while (!disposed) {
-      const editor = element._editorInstance;
+      const editor = getNoteEditorInstance(element);
       const view = nativeEditorView(editor);
-      if (view?.dom && !view.isDestroyed) {
-        const win = editor._iframeWindow as Window;
+      const win = getNoteEditorIframeWindow(editor);
+      if (view?.dom && !view.isDestroyed && win) {
         const doc = win.document;
         const typography = doc.createElement("style");
         typography.id = "rw-note-typography";
@@ -338,7 +343,7 @@ export async function setNativeNoteMode(
 ): Promise<void> {
   sourceModeIntent.set(element, source);
   await element.rwMarkdownReady;
-  const editor = element._editorInstance;
+  const editor = getNoteEditorInstance(element);
   if (!editor) throw new Error("请先等待笔记编辑器加载。");
   const api = (Zotero as any).BetterNotes?.api?.editor;
   if (!api?.toggleMarkdownMode) {

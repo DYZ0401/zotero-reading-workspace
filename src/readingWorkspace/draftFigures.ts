@@ -1,16 +1,14 @@
 import {
   collectAnswerFigures,
   indexAnswerFigures,
+  listAgentRunEventsForRuns,
   type AnswerFigureIndex,
-} from "../agent/figures/answerFigures";
-import { listAgentRunEventsForRuns } from "../agent/store/traceStore";
-import { readFileBytes } from "../utils/geckoFs";
-import { escapeNoteHtml } from "../utils/textSanitization";
-import { importNoteImageAsset } from "../services/notes/noteImages";
-import { hashMineruBytes } from "../services/mineru/mineruCheckpoint";
+} from "./host/agentHost";
+import { escapeNoteHtml, readFileBytes } from "./host/fsHost";
+import { hashMineruBytes } from "./host/mineruHost";
+import { importNoteImageAsset, readNativeNoteHtml } from "./host/noteHost";
 import { replaceReadingFigures } from "./draftPolicy";
 import { renderSafeMarkdown } from "./render";
-import { readNativeNoteHtml } from "../services/notePersistence";
 
 export interface ReadingFigure {
   id: string;

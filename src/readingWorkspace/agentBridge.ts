@@ -1,47 +1,46 @@
-import { provisionDefaultPaperConversation } from "../modules/contextPanel/conversationProvisioning";
-import { mountPanelShell } from "../modules/contextPanel/panelMount";
 import {
-  ensureConversationLoaded,
-  refreshChat,
-} from "../modules/contextPanel/chat";
-import { disposeSetupHandlers } from "../modules/contextPanel/setupHandlers";
-import {
-  bindStandalonePanelHost,
-  clearPanelHostBinding,
-} from "../modules/contextPanel/panelHostOwnership";
-import { allocateTornSurface } from "../modules/contextPanel/tornChatWindows";
-import { clearTornSelection } from "../modules/contextPanel/conversationSelection";
-import {
-  startTornSurfaceChoices,
-  clearTornSurfaceChoices,
-  surfaceChoices,
-} from "../modules/contextPanel/surfaceChoices";
-import { createRuntimePaperPortalItem } from "../services/context/runtimePortalItems";
-import { pluginStylesheetHref } from "../utils/pluginReload";
-import { includeReaderSelectedText } from "../modules/contextPanel/readerTextInclusion";
-import { setRuntimeConversationSystemEnabled } from "../shared/conversationSystemPrefs";
-import { applyAntigravityModePreferenceChange } from "../antigravity/modePreference";
-import type { RuntimeConversationSystem } from "../core/conversations/conversationSystems";
-import {
-  getCodexRuntimeModelPref,
-  getCodexReasoningModePref,
-  resolveCodexRuntimeModel,
-} from "../codexAppServer/prefs";
-import { resolveSharedCodexAppServerPath } from "../codexAppServer/binaryPath";
-import { resolveCodexPermissionExecution } from "../codexAppServer/permissionProfiles";
-import { resolveCodexNativeRuntimeCwd } from "../codexAppServer/runtimeCwd";
-import {
-  runCodexAppServerTurnOnCachedProcess,
+  applyAntigravityModePreferenceChange,
+  createClaudeBridgeCompletion,
   extractCodexAppServerThreadId,
   extractCodexAppServerTurnId,
-  waitForCodexAppServerTurnCompletion,
-} from "../utils/codexAppServerProcess";
-import {
   getAntigravityRuntimeModelPref,
   getAntigravityThoughtLevelPref,
-} from "../antigravity/prefs";
-import { getClaudeRuntimeModelPref } from "../claudeCode/prefs";
-import { createClaudeBridgeCompletion } from "../claudeCode/structuredCompletion";
+  getClaudeRuntimeModelPref,
+  getCodexReasoningModePref,
+  getCodexRuntimeModelPref,
+  resolveCodexNativeRuntimeCwd,
+  resolveCodexPermissionExecution,
+  resolveCodexRuntimeModel,
+  resolveSharedCodexAppServerPath,
+  runCodexAppServerTurnOnCachedProcess,
+  waitForCodexAppServerTurnCompletion,
+} from "./host/agentHost";
+import { pluginStylesheetHref } from "./host/fsHost";
+import { noteReadyAnswer } from "./host/noteHost";
+import {
+  activeContextPanelStateSync,
+  allocateTornSurface,
+  bindStandalonePanelHost,
+  chatHistory,
+  clearPanelHostBinding,
+  clearTornSelection,
+  clearTornSurfaceChoices,
+  createRuntimePaperPortalItem,
+  disposeSetupHandlers,
+  ensureConversationLoaded,
+  getPendingRequestId,
+  includeReaderSelectedText,
+  mountPanelShell,
+  provisionDefaultPaperConversation,
+  refreshChat,
+  selectedImageCache,
+  selectedPaperContextCache,
+  setRuntimeConversationSystemEnabled,
+  startTornSurfaceChoices,
+  surfaceChoices,
+  unregisterContextPanel,
+  type RuntimeConversationSystem,
+} from "./host/panelHost";
 import {
   formatReadingAgentError,
   runAntigravityIsolatedTask,
@@ -51,16 +50,7 @@ import {
   ISOLATED_READONLY_TOOLS_SYSTEM_PROMPT,
   buildSelectionAskPrompt,
 } from "./prompts";
-import {
-  chatHistory,
-  getPendingRequestId,
-  selectedImageCache,
-  selectedPaperContextCache,
-  unregisterContextPanel,
-  activeContextPanelStateSync,
-} from "../modules/contextPanel/state";
 import type { PaperContextRef } from "../shared/types";
-import { noteReadyAnswer } from "../services/notes/answerCitations";
 import { getReadingAgentSystem, type ReadingAgentSystem } from "./featureFlags";
 import { getSetting } from "./providers";
 

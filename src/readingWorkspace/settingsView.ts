@@ -1,30 +1,26 @@
 import { config } from "../../package.json";
-import { loadCodexAppServerModelCatalog } from "../codexAppServer/modelCatalog";
-import {
-  getCodexRuntimeModelPref,
-  setCodexRuntimeModelPref,
-} from "../codexAppServer/prefs";
 import {
   getAntigravityBinaryPathPref,
   getAntigravityRuntimeModelPref,
   getAntigravityThoughtLevelPref,
+  getClaudeRuntimeModelPref,
+  getCodexRuntimeModelPref,
+  getOrStartAgyClient,
+  loadAntigravityPickerModelCatalog,
+  loadCodexAppServerModelCatalog,
+  prepareAgyPickerLaunchOptions,
   setAntigravityBinaryPathPref,
   setAntigravityRuntimeModelPref,
   setAntigravityThoughtLevelPref,
-} from "../antigravity/prefs";
-import {
-  loadAntigravityPickerModelCatalog,
-  prepareAgyPickerLaunchOptions,
-} from "../antigravity/runtime";
-import { getOrStartAgyClient } from "../antigravity/agyProcess";
-import {
-  getClaudeRuntimeModelPref,
   setClaudeRuntimeModelPref,
-} from "../claudeCode/prefs";
+  setCodexRuntimeModelPref,
+} from "./host/agentHost";
 import { formatReadingAgentError } from "./agentBridge";
-import { getIOUtils } from "../utils/geckoFs";
-import { isAbsoluteLocalPath } from "../utils/localPath";
-import { openPluginPreferencesTab } from "../utils/preferencesStartTab";
+import {
+  getIOUtils,
+  isAbsoluteLocalPath,
+  openPluginPreferencesTab,
+} from "./host/fsHost";
 import { html } from "./dom";
 import {
   collectEnvironmentDiagnostics,

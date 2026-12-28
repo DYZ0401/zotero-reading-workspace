@@ -1,8 +1,10 @@
 import { config, version } from "../../package.json";
 import { ReadingWorkspace, html } from "./workspace";
 import { writeJSON } from "./store";
-import { resolveCodexNativeRuntimeCwd } from "../codexAppServer/runtimeCwd";
-import { getCodexRuntimeModelPref } from "../codexAppServer/prefs";
+import {
+  getCodexRuntimeModelPref,
+  resolveCodexNativeRuntimeCwd,
+} from "./host/agentHost";
 import {
   applyFeaturePreset,
   getAllFeatureFlags,
@@ -11,7 +13,13 @@ import {
   setReadingAgentSystem,
 } from "./featureFlags";
 import { selectionActions } from "./selectionActions";
-import { subscribeReaderSelection } from "../services/pdf/readerSelectionEvents";
+import { subscribeReaderSelection } from "./host/noteHost";
+import {
+  getReaderIframe,
+  getReaderInitPromise,
+  isReaderAlive,
+  probeZoteroCapabilities,
+} from "./zoteroInternals";
 
 const workspaces = new Map<any, ReadingWorkspace>();
 const toolbarButtons = new Map<any, HTMLButtonElement>();
@@ -45,7 +53,7 @@ export async function openReadingWorkspace(
   if (!reader) throw new Error("无法打开 Zotero 原生 PDF 阅读器。");
   // A cached article can load before the new native Reader exists. Await its
   // lifecycle before attaching selection hooks or mounting dependent panes.
-  await (reader as any)._initPromise;
+  await getReaderInitPromise(reader);
   return mount(reader, attachment);
 }
 function mount(reader: any, attachment?: Zotero.Item): ReadingWorkspace {
@@ -224,14 +232,14 @@ export function registerReadingWorkspaceWindow(win: Window): void {
   }
   const unload = () => {
     for (const [reader, workspace] of workspaces)
-      if (reader._iframe?.ownerDocument === doc) workspace.dispose();
+      if (getReaderIframe(reader)?.ownerDocument === doc) workspace.dispose();
     windows.get(win)?.();
     windows.delete(win);
   };
   win.addEventListener("unload", unload, { once: true });
   const timer = win.setInterval(() => {
     for (const [reader, workspace] of workspaces)
-      if (!reader._iframe?.isConnected) workspace.dispose();
+      if (!isReaderAlive(reader)) workspace.dispose();
   }, 3000);
   windows.set(win, () => {
     menus.forEach((m) => m.remove());
@@ -250,6 +258,7 @@ export function registerReadingWorkspaceWindow(win: Window): void {
     mineruCacheSync: Boolean(
       Zotero.Prefs.get(`${config.prefsPrefix}.mineruSyncEnabled`, true),
     ),
+    capabilities: probeZoteroCapabilities(),
   }).catch((error) => Zotero.logError(error));
 }
 export function disposeReadingWorkspace(): void {

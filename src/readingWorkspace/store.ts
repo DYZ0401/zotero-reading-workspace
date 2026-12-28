@@ -1,11 +1,18 @@
 import {
-  getIOUtils,
   ensureDir,
+  getIOUtils,
+  joinLocalPath,
   readFileBytes,
   writeFileBytes,
-} from "../utils/geckoFs";
-import { joinLocalPath } from "../utils/localPath";
-import { hashMineruBytes } from "../services/mineru/mineruCheckpoint";
+} from "./host/fsHost";
+import {
+  getMineruItemDir,
+  hashMineruBytes,
+  parsePdfWithMineru,
+  publishMineruParsedResult,
+  readMineruContentListFromDir,
+  readMineruSourceProvenance,
+} from "./host/mineruHost";
 import {
   fingerprint,
   normalizeMineru,
@@ -13,15 +20,6 @@ import {
   samePaper,
   structuredMineruSource,
 } from "./document";
-import {
-  getMineruItemDir,
-  readMineruContentListFromDir,
-  readMineruSourceProvenance,
-} from "../services/mineru/mineruCache";
-import {
-  parsePdfWithMineru,
-  publishMineruParsedResult,
-} from "../services/mineru/mineruParser";
 import type { PaperRef, ReadingDocument, ProjectState } from "./types";
 
 const queues = new Map<string, Promise<void>>();

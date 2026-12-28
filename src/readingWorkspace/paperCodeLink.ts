@@ -1,4 +1,4 @@
-import { getZoteroPrefs, prefKey } from "../utils/pluginPrefs";
+import { getZoteroPrefs, prefKey } from "./host/fsHost";
 import { html } from "./dom";
 import { buildCodeContextBlock } from "./prompts";
 import type { PaperRef, ReadingDocument } from "./types";

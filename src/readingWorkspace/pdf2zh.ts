@@ -1,10 +1,14 @@
-import { readFileBytes, writeFileBytes, ensureDir } from "../utils/geckoFs";
-import { joinLocalPath } from "../utils/localPath";
+import {
+  ensureDir,
+  joinLocalPath,
+  openPdfSplitter,
+  readFileBytes,
+  writeFileBytes,
+} from "./host/fsHost";
 import { fingerprint, samePaper, paperIdentity } from "./document";
 import { readJSON, writeJSON, workspaceDir, resolvePaper } from "./store";
 import { fileTitle } from "./exporting";
 import type { PaperRef } from "./types";
-import { openPdfSplitter } from "../utils/pdfSplitter";
 
 import {
   pdf2zhPreference as pdf2zhSetting,

@@ -1,12 +1,10 @@
-import { AgyNotFoundError } from "../antigravity/agyProcess";
-import {
-  getAntigravityRuntimeModelPref,
-  getAntigravityThoughtLevelPref,
-} from "../antigravity/prefs";
 import {
   ANTIGRAVITY_DEFAULT_READER_MODEL,
+  AgyNotFoundError,
   createAntigravityReaderCompletion,
-} from "../antigravity/readerCompletion";
+  getAntigravityRuntimeModelPref,
+  getAntigravityThoughtLevelPref,
+} from "./host/agentHost";
 import { getReadingAgentSystem } from "./featureFlags";
 
 export function formatReadingAgentError(
