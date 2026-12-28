@@ -1,6 +1,7 @@
 import { runIsolatedTask } from "./agentBridge";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
+import { buildQuickLookupPrompt } from "./prompts";
 import { PHRASE_CATEGORIES, type PhraseCategory } from "./phrasebank";
 import { configuredArticleEngine } from "./readingTranslation";
 
@@ -66,13 +67,7 @@ export async function lookupSelectionText(
     /* Fall back to isolated AI task when fast engine is unavailable or aborted */
   }
 
-  const prompt = [
-    `Explain and translate the academic term/phrase "${term}" accurately in Chinese.`,
-    contextSentence ? `Context sentence: ${contextSentence.slice(0, 400)}` : "",
-    "Format: first line concise Chinese translation/equivalent; second line brief 1-sentence domain nuance.",
-  ]
-    .filter(Boolean)
-    .join("\n");
+  const prompt = buildQuickLookupPrompt(term, contextSentence);
   const ai = await runIsolatedTask({
     prompt,
     signal,

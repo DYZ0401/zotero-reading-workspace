@@ -346,7 +346,7 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
     html(
       doc,
       "p",
-      "默认项目和模型从下一轮问答起生效；后台生成精读草稿、术语表、矩阵和核验会在独立临时任务中运行，不污染当前对话记录。",
+      "默认项目和模型从下一轮问答起生效；侧栏问答与「生成精读草稿」运行在当前论文会话（保留原图提取能力），速览、符号表、对比矩阵、论断核验与精译在独立只读临时任务中运行，不污染对话记录。",
     ),
     aiActions,
   );
@@ -383,8 +383,24 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
       "",
       "text",
     ],
-    ["readingWorkflowPath", "精读工作流 SKILL.md", "", "text"],
-    ["analyticalWriterPath", "精读写作规范 SKILL.md", "", "text"],
+    [
+      "selectionAskPrompt",
+      "默认选文提问模板（可选，留空使用内置中文默认）",
+      "",
+      "text",
+    ],
+    [
+      "draftCustomSections",
+      "自定义精读栏目（可选，顿号/逗号分隔，留空沿用标准 11 栏或模板）",
+      "",
+      "text",
+    ],
+    [
+      "draftExtraPrompt",
+      "精读草稿附加要求（可选，留空仅用内置标准规范）",
+      "",
+      "text",
+    ],
     [
       "wordTemplatePath",
       "Word 模板路径（可留空，复用正式笔记版式）",

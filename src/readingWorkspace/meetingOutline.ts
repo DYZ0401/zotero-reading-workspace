@@ -2,6 +2,7 @@ import { runIsolatedTask } from "./agentBridge";
 import type { NativeAnnotationRecord } from "./annotationProjection";
 import { html } from "./dom";
 import { appendAnswer } from "./notes";
+import { buildMeetingOutlinePrompt } from "./prompts";
 import { renderSafeMarkdown } from "./render";
 import type { ReadingDocument } from "./types";
 
@@ -81,22 +82,14 @@ export async function polishMeetingOutlineWithAI(
   signal: AbortSignal,
 ): Promise<string> {
   const localDraft = buildLocalMeetingOutline(doc, annotations, paperTitle);
-  const prompt = [
-    "Rewrite and enrich the following group-meeting presentation outline (Markdown slides for a 10-minute talk in Chinese).",
-    "Keep exact technical accuracy, concrete numbers/equations mentioned in the excerpts, and page anchors [p.N]. Do not invent facts.",
-    "",
-    "Base outline:",
-    localDraft,
-    "",
-    "Key paper excerpts:",
-    doc.blocks
-      .slice(0, 35)
-      .map(
-        (b) =>
-          `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 260)}`,
-      )
-      .join("\n"),
-  ].join("\n");
+  const excerpts = doc.blocks
+    .slice(0, 35)
+    .map(
+      (b) =>
+        `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 260)}`,
+    )
+    .join("\n");
+  const prompt = buildMeetingOutlinePrompt(localDraft, excerpts);
 
   const res = await runIsolatedTask({
     prompt,

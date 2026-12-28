@@ -5,6 +5,7 @@ import { readJSON, writeJSON } from "./store";
 import { protectTranslation } from "./translation";
 import { preparedMathSource } from "./nativeInlineMath";
 import { isMarginText } from "./articleLayout";
+import { TRANSLATION_SYSTEM_PROMPT } from "./prompts";
 import type {
   ArticleTranslation,
   PaperRef,
@@ -192,8 +193,7 @@ export function configuredArticleEngine(
     ai: true,
     async translate(batch, signal) {
       if (signal.aborted) throw new Error("已暂停");
-      const system =
-        'Translate academic text faithfully into Simplified Chinese. Keep negation, uncertainty, citations, numbers, units, acronyms and RWPROTECTED and RWNUM tokens exactly. Use paragraph context and the glossary. Return only JSON {"translations":[{"id":"unchanged id","text":"Chinese translation"}],"glossary":"English = 中文 terms"}. Return every requested id once, without echoing source text. Extract at most 20 useful terms only when extractGlossary is true. No commentary.';
+      const system = TRANSLATION_SYSTEM_PROMPT;
       const response = await request("POST", `${base}/chat/completions`, {
         headers: {
           "Content-Type": "application/json",

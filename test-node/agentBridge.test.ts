@@ -84,6 +84,20 @@ test("codexRefinementEngine and runIsolatedTask honour Antigravity selection eve
     assert.equal(engine.id, "antigravity-refine:gemini-4-neon");
     assert.equal(engine.label, "Antigravity 精译");
 
+    prefs.set(
+      "extensions.zotero.llmforzotero.readingWorkspace.agentSystem",
+      "claude",
+    );
+    prefs.set("extensions.zotero.llmforzotero.claudeCodeModel", "sonnet");
+    const claudeEngine = codexRefinementEngine();
+    assert.equal(claudeEngine.id, "claude-refine:sonnet");
+    assert.equal(claudeEngine.label, "Claude 精译");
+
+    prefs.set(
+      "extensions.zotero.llmforzotero.readingWorkspace.agentSystem",
+      "antigravity",
+    );
+
     await assert.rejects(
       () =>
         runIsolatedTask({

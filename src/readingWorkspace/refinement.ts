@@ -7,17 +7,17 @@ import {
 import { resolveSharedCodexAppServerPath } from "../codexAppServer/binaryPath";
 import { getCodexRuntimeModelPref } from "../codexAppServer/prefs";
 import { getAntigravityRuntimeModelPref } from "../antigravity/prefs";
+import { getClaudeRuntimeModelPref } from "../claudeCode/prefs";
+import { createClaudeBridgeCompletion } from "../claudeCode/structuredCompletion";
 import { runAntigravityIsolatedTask } from "./antigravityTask";
 import { getReadingAgentSystem } from "./featureFlags";
+import { REFINEMENT_SYSTEM_PROMPT } from "./prompts";
 import { getSetting } from "./providers";
 import type {
   ArticleEngine,
   BatchInput,
   BatchOutput,
 } from "./readingTranslation";
-
-const REFINEMENT_SYSTEM_PROMPT =
-  "Translate the supplied academic units faithfully into Chinese. Keep all ids, numbers, units, citations and protected tokens unchanged. Return only JSON {translations:[{id,text}]}. Use no tools, files or web search. No commentary or source echo.";
 
 function parseRefinementTranslations(text: string): BatchOutput {
   const parsed = JSON.parse(
@@ -49,6 +49,27 @@ export function codexRefinementEngine(
             signal,
             systemPrompt: REFINEMENT_SYSTEM_PROMPT,
             prompt: JSON.stringify(batch),
+          });
+          return parseRefinementTranslations(res.text);
+        }),
+    };
+  }
+  if (system === "claude") {
+    const claudeModel = getClaudeRuntimeModelPref() || "sonnet";
+    return {
+      id: `claude-refine:${claudeModel}`,
+      label: "Claude 精译",
+      ai: true,
+      translate:
+        complete ||
+        (async (batch, signal) => {
+          const runClaude = createClaudeBridgeCompletion();
+          const res = await runClaude(JSON.stringify(batch), {
+            model: claudeModel,
+            reasoning: { provider: "anthropic", level: "low" },
+            systemMessages: [REFINEMENT_SYSTEM_PROMPT],
+            signal,
+            timeoutMs: 180000,
           });
           return parseRefinementTranslations(res.text);
         }),

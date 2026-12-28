@@ -1,6 +1,7 @@
 import { runIsolatedTask } from "./agentBridge";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
+import { buildSkimTriagePrompt } from "./prompts";
 import { renderSafeMarkdown } from "./render";
 import type { ReadingDocument } from "./types";
 
@@ -119,15 +120,7 @@ export async function generateSkimBrief(
       ),
   ].join("\n");
 
-  const prompt = [
-    "Give a ultra-concise 30-second paper triage card in Chinese (Markdown, <= 180 words) with exact page refs [p.N]:",
-    "- **问题与场景**：...",
-    "- **核心方法**：...",
-    "- **关键实验结论**：...",
-    "- **局限与复现风险**：...",
-    "Base ONLY on these excerpts:",
-    digest,
-  ].join("\n\n");
+  const prompt = buildSkimTriagePrompt(digest);
 
   const res = await runIsolatedTask({
     prompt,

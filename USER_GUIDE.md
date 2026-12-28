@@ -40,17 +40,17 @@
 安装前**先正常关闭 Zotero**，然后执行仓库自带的安全安装脚本（会自动校验 `.parentlock`、备份当前插件/偏好/数据库快照并生成回滚回执）：
 
 ```sh
-python3 /home/dyz/Data/Research/zotero-reading-workspace/scripts/install-reading-workspace.py \
+python3 /home/dyz/zotero-reading-workspace/scripts/install-reading-workspace.py \
   --profile /home/dyz/.zotero/zotero/0pukmm5l.default \
   --data /home/dyz/Data/Zotero \
-  --xpi /home/dyz/Data/Research/zotero-reading-workspace/releases/zotero-reading-workspace-3.9.23-reading.20.xpi \
+  --xpi /home/dyz/zotero-reading-workspace/releases/zotero-reading-workspace-3.9.23-reading.23.xpi \
   --pandoc /home/dyz/.zotero/zotero/0pukmm5l.default/reading-workspace/runtime/pandoc
 ```
 
 如需回滚至上一版本：
 
 ```sh
-python3 /home/dyz/Data/Research/zotero-reading-workspace/scripts/install-reading-workspace.py \
+python3 /home/dyz/zotero-reading-workspace/scripts/install-reading-workspace.py \
   --rollback /path/to/.runtime/installation-backups/<timestamp>/installation.json
 ```
 
@@ -62,20 +62,20 @@ python3 /home/dyz/Data/Research/zotero-reading-workspace/scripts/install-reading
 
 本工作区严格区分 **零费用本地解析**、**配置好的翻译引擎**、**工作区隔离后台 Agent（`runIsolatedTask`）** 与 **侧栏持久问答 Agent（`EmbeddedAgent`）**：
 
-| 功能 | 默认行为（不消耗问答历史） | 点击 AI 增强时调用的后端 | 会污染聊天记录吗？ |
-| --- | --- | --- | --- |
-| **30秒速览（高亮分面）** | **纯本地规则，零 API 费用**：识别标题、摘要与方法/实验/局限句 | 仅点击 **「AI 四行速览卡」** 时调用 **隔离后台 Agent** | **不会**（临时会话） |
-| **符号表（自动识别 + 悬停）** | **纯本地正则，零 API 费用**：扫描 `$...$` 定义并存入 `symbols-*.json` | 仅点击 **「AI 补全符号」** 时调用 **隔离后台 Agent** | **不会**（临时会话） |
-| **生成精读草稿** | — | 调用已挂载 Zotero MCP（`paper_read`、原图提取）的论文 Agent 会话（`askInSidebar`）读取原文并生成预览 | 会复用当前论文会话（工具调用留痕供原图嵌入） |
-| **论断证据核验** | 先用 **纯本地 BM25/词法重叠** 检索前 5 条证据句 | 再调用 **隔离后台 Agent** 给出支持度判断 | **不会** |
-| **组会 10 分钟提纲** | **纯本地规则模板，零 AI 调用** 直接生成 4 页 Slide 提纲 | 仅点击 **「AI 精炼提纲」** 时调用 **隔离后台 Agent** | **不会** |
-| **跨论文对比矩阵** | **纯本地关键词抽取 + 页码锚点** 填入矩阵 | 仅点击 **「AI 补全空白格」** 时逐格调用 **隔离后台 Agent** | **不会** |
-| **PDF 框选 · 提取公式/描述** | 本机 PDF.js 裁剪区域图片 | 调用 **隔离后台 Agent** 解析 | **不会** |
-| **PDF 框选 · 带图提问 / 转表格** | — | 附加截图到 **侧栏持久化 Agent 对话** 并预填提问 | 进入当前论文对话（用户主动发起） |
-| **全文翻译 / 当前页翻译** | 优先命中本地缓存，不重复翻译 | 使用工作区 **翻译服务设置**（跟随 PDF2zh / Google / Bing / DeepSeek / OpenAI 兼容） | **不会** |
-| **译文选段「精译」** | — | 使用工作区配置的本机 Codex（独立短上下文） | **不会** |
-| **划词速查「查词/术语」** | 优先尝试当前 **翻译服务引擎**（快速出中文释义） | 若翻译引擎不可用则自动降级到 **隔离后台 Agent** | **不会** |
-| **侧栏「问答」 / 选文提问** | — | 使用当前所选 **工作区 Agent 运行时**（默认 Codex App Server，可切 Antigravity ACP / Claude Code） | 是（当前论文专属长会话） |
+| 功能                             | 默认行为（不消耗问答历史）                                            | 点击 AI 增强时调用的后端                                                                             | 会污染聊天记录吗？                           |
+| -------------------------------- | --------------------------------------------------------------------- | ---------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| **30秒速览（高亮分面）**         | **纯本地规则，零 API 费用**：识别标题、摘要与方法/实验/局限句         | 仅点击 **「AI 四行速览卡」** 时调用 **隔离后台 Agent**                                               | **不会**（临时会话）                         |
+| **符号表（自动识别 + 悬停）**    | **纯本地正则，零 API 费用**：扫描 `$...$` 定义并存入 `symbols-*.json` | 仅点击 **「AI 补全符号」** 时调用 **隔离后台 Agent**                                                 | **不会**（临时会话）                         |
+| **生成精读草稿**                 | —                                                                     | 调用已挂载 Zotero MCP（`paper_read`、原图提取）的论文 Agent 会话（`askInSidebar`）读取原文并生成预览 | 会复用当前论文会话（工具调用留痕供原图嵌入） |
+| **论断证据核验**                 | 先用 **纯本地 BM25/词法重叠** 检索前 5 条证据句                       | 再调用 **隔离后台 Agent** 给出支持度判断                                                             | **不会**                                     |
+| **组会 10 分钟提纲**             | **纯本地规则模板，零 AI 调用** 直接生成 4 页 Slide 提纲               | 仅点击 **「AI 精炼提纲」** 时调用 **隔离后台 Agent**                                                 | **不会**                                     |
+| **跨论文对比矩阵**               | **纯本地关键词抽取 + 页码锚点** 填入矩阵                              | 仅点击 **「AI 补全空白格」** 时逐格调用 **隔离后台 Agent**                                           | **不会**                                     |
+| **PDF 框选 · 提取公式/描述**     | 本机 PDF.js 裁剪区域图片                                              | 调用 **隔离后台 Agent** 解析                                                                         | **不会**                                     |
+| **PDF 框选 · 带图提问 / 转表格** | —                                                                     | 附加截图到 **侧栏持久化 Agent 对话** 并预填提问                                                      | 进入当前论文对话（用户主动发起）             |
+| **全文翻译 / 当前页翻译**        | 优先命中本地缓存，不重复翻译                                          | 使用工作区 **翻译服务设置**（跟随 PDF2zh / Google / Bing / DeepSeek / OpenAI 兼容）                  | **不会**                                     |
+| **译文选段「精译」**             | —                                                                     | 使用工作区配置的本机 Codex（独立短上下文）                                                           | **不会**                                     |
+| **划词速查「查词/术语」**        | 优先尝试当前 **翻译服务引擎**（快速出中文释义）                       | 若翻译引擎不可用则自动降级到 **隔离后台 Agent**                                                      | **不会**                                     |
+| **侧栏「问答」 / 选文提问**      | —                                                                     | 使用当前所选 **工作区 Agent 运行时**（默认 Codex App Server，可切 Antigravity ACP / Claude Code）    | 是（当前论文专属长会话）                     |
 
 ### 如何确认「隔离后台 Agent」具体使用的是哪家模型？
 
@@ -96,24 +96,24 @@ python3 /home/dyz/Data/Research/zotero-reading-workspace/scripts/install-reading
 
 ### 16 项开关清单与一键预设
 
-| 分组 | 功能开关 Key | 说明 | 核心Preset保留？ |
-| --- | --- | --- | --- |
-| 双语阅读与交互 | `bilingualReading` | 右侧连续图文译文排版与双向选段联动 | ✅ |
-| 双语阅读与交互 | `originalLayoutPdf` | 切换为 PDF2zh 按原文排版单语译文 PDF | ✅ |
-| 双语阅读与交互 | `linkedAnnotations` | 双向高亮/下划线与原生批注查看编辑同步 | ✅ |
-| 双语阅读与交互 | `quickWordTranslate` | 右侧选文浮条「查词/术语」与加入术语表 | ❌ |
-| 双语阅读与交互 | `hoverReferencePreview` | `Fig.`/`Table`/`Eq.`/`[N]` 原位悬停预览与画中画 | ❌ |
-| 科研提效与复现 | `symbolGlossary` | 数学符号表抽屉与公式 `.katex` 变量悬浮提示 | ❌ |
-| 科研提效与复现 | `regionCaptureAsk` | 原 PDF 拖拽框选截图提问、识别或插图 | ❌ |
-| 科研提效与复现 | `skimTriage` | 30 秒速览分诊高亮与 Zotero 分诊标签 | ❌ |
-| 科研提效与复现 | `evidenceMatrix` | 跨论文对比矩阵编辑与 CSV/Markdown/笔记导出 | ❌ |
-| 科研提效与复现 | `paperToCode` | 自动识别 GitHub/项目链接并绑定本机代码目录 | ❌ |
-| 笔记与写作辅助 | `claimVerification` | 选中笔记论断核验原文证据并插入动态引文 | ❌ |
-| 笔记与写作辅助 | `meetingOutline` | 一键生成 10 分钟组会汇报提纲预览与入笔记 | ❌ |
-| 笔记与写作辅助 | `phrasebank` | 分类学术句式库收藏、检索与插入笔记 | ❌ |
-| 笔记与写作辅助 | `liveMarkdownMath` | 笔记正文 GFM Markdown 实时转换与 KaTeX 公式编辑 | ✅ |
-| 文献与索引 | `readingQueue` | 顶栏项目阅读队列（上一篇/下一篇）与 5 阶段状态 | ❌ |
-| 文献与索引 | `autoRelationIndex` | 监听 `Zotero.Notifier` 增量更新跨笔记反向引用索引 | ❌ |
+| 分组           | 功能开关 Key            | 说明                                              | 核心Preset保留？ |
+| -------------- | ----------------------- | ------------------------------------------------- | ---------------- |
+| 双语阅读与交互 | `bilingualReading`      | 右侧连续图文译文排版与双向选段联动                | ✅               |
+| 双语阅读与交互 | `originalLayoutPdf`     | 切换为 PDF2zh 按原文排版单语译文 PDF              | ✅               |
+| 双语阅读与交互 | `linkedAnnotations`     | 双向高亮/下划线与原生批注查看编辑同步             | ✅               |
+| 双语阅读与交互 | `quickWordTranslate`    | 右侧选文浮条「查词/术语」与加入术语表             | ❌               |
+| 双语阅读与交互 | `hoverReferencePreview` | `Fig.`/`Table`/`Eq.`/`[N]` 原位悬停预览与画中画   | ❌               |
+| 科研提效与复现 | `symbolGlossary`        | 数学符号表抽屉与公式 `.katex` 变量悬浮提示        | ❌               |
+| 科研提效与复现 | `regionCaptureAsk`      | 原 PDF 拖拽框选截图提问、识别或插图               | ❌               |
+| 科研提效与复现 | `skimTriage`            | 30 秒速览分诊高亮与 Zotero 分诊标签               | ❌               |
+| 科研提效与复现 | `evidenceMatrix`        | 跨论文对比矩阵编辑与 CSV/Markdown/笔记导出        | ❌               |
+| 科研提效与复现 | `paperToCode`           | 自动识别 GitHub/项目链接并绑定本机代码目录        | ❌               |
+| 笔记与写作辅助 | `claimVerification`     | 选中笔记论断核验原文证据并插入动态引文            | ❌               |
+| 笔记与写作辅助 | `meetingOutline`        | 一键生成 10 分钟组会汇报提纲预览与入笔记          | ❌               |
+| 笔记与写作辅助 | `phrasebank`            | 分类学术句式库收藏、检索与插入笔记                | ❌               |
+| 笔记与写作辅助 | `liveMarkdownMath`      | 笔记正文 GFM Markdown 实时转换与 KaTeX 公式编辑   | ✅               |
+| 文献与索引     | `readingQueue`          | 顶栏项目阅读队列（上一篇/下一篇）与 5 阶段状态    | ❌               |
+| 文献与索引     | `autoRelationIndex`     | 监听 `Zotero.Notifier` 增量更新跨笔记反向引用索引 | ❌               |
 
 > 一键预设按钮：**全部开启（默认）**（全开 16 项） / **仅保留核心功能**（仅保留双语阅读、按原文排版、双向标注与 Markdown/公式）。
 
@@ -198,11 +198,12 @@ python3 /home/dyz/Data/Research/zotero-reading-workspace/scripts/install-reading
 
 ### 4.10 精读笔记、论断证据核验、组会提纲与学术句式库
 
+- **内置自包含精读提示词与自定义**：无需配置外部私有 Skill 文件即可直接点击 **生成精读草稿**（内置标准 11 栏结构、中文摘要、动态引文与 `paper_read` 原图提取）。如需调整写作侧重或栏目，可在工作区 `更多 → 设置` 中填写可选的 **「精读附加要求」**、**「自定义精读栏目」** 与 **「默认选文提问模板」**。
 - 顶栏 **笔记** 打开内置 Zotero 原生富文本笔记编辑器（支持 GFM Markdown 实时转换、LaTeX 行内/块公式、表格与动态引文 `{{cite}}`）。
 - 底部写作加速栏提供三项功能：
   1. **核验论断证据**：在笔记中用鼠标选中任意一句待核查论断（或留空后弹窗输入），自动在原文中检索最匹配的 5 段证据并由隔离后台 Agent 判断「证据充分支持 / 部分支持 / 未见明确原文支持」，可一键追加带 PDF 跳转链接和 Zotero 动态引文的证据块；
   2. **生成组会提纲**：汇总论文标题/背景/关键公式/重要图表与你的 PDF 高亮批注，生成 10 分钟 4 页 Slide 结构化组会汇报提纲（本地零费用即刻出稿，支持 **AI 精炼提纲** 后写入笔记或复制）；
-  3. **学术句式库**：在译文选区浮条点击 **收藏句式**（按 *研究动机 / 方法描述 / 对比论证 / 消融分析 / 局限不足 / 讨论总结* 分类收藏），写论文或笔记时从 **学术句式库** 搜索复制或一键插入。
+  3. **学术句式库**：在译文选区浮条点击 **收藏句式**（按 _研究动机 / 方法描述 / 对比论证 / 消融分析 / 局限不足 / 讨论总结_ 分类收藏），写论文或笔记时从 **学术句式库** 搜索复制或一键插入。
 
 ### 4.11 Word / PDF / Markdown 导出
 

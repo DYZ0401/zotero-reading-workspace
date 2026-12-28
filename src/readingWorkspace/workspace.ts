@@ -88,6 +88,7 @@ import {
   getPaperCodeBinding,
   renderCodeLinksWidget,
 } from "./paperCodeLink";
+import { buildImageAskPrompt } from "./prompts";
 import { runClaimVerificationUI } from "./claimCheck";
 import { openMeetingOutlinePreview } from "./meetingOutline";
 import {
@@ -1752,13 +1753,11 @@ export class ReadingWorkspace {
           ? await this.adapter.position(source)
           : undefined,
       });
-    await chat.prepareSelectionQuestion(
-      buildCodeContextPrompt(
-        this.paper && isFeatureEnabled("paperToCode")
-          ? getPaperCodeBinding(this.paper.itemKey)
-          : undefined,
-      ).trim() || undefined,
-    );
+    const codeCtx =
+      this.paper && isFeatureEnabled("paperToCode")
+        ? buildCodeContextPrompt(getPaperCodeBinding(this.paper.itemKey))
+        : "";
+    await chat.prepareSelectionQuestion(undefined, codeCtx);
   }
   private async askWithImage(
     dataUrl: string,
@@ -1771,8 +1770,7 @@ export class ReadingWorkspace {
         ? buildCodeContextPrompt(getPaperCodeBinding(this.paper.itemKey))
         : "";
     await chat.prepareSelectionQuestion(
-      (initialPrompt ||
-        "请结合这篇论文，详细解读这张截图中的公式、架构或实验图表。") + codeCtx,
+      buildImageAskPrompt(initialPrompt, codeCtx),
     );
   }
   private async saveLatestAnswer(): Promise<void> {

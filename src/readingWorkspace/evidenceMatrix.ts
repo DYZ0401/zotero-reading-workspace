@@ -4,6 +4,7 @@ import { runIsolatedTask } from "./agentBridge";
 import { fingerprint } from "./document";
 import { html } from "./dom";
 import { openNote } from "./notes";
+import { buildEvidenceMatrixCellPrompt } from "./prompts";
 import { readJSON, writeJSON } from "./store";
 import type { PaperRef, ProjectState, ReadingDocument } from "./types";
 
@@ -144,7 +145,7 @@ function matrixFile(projectId: string): string {
 
 export async function loadEvidenceMatrix(
   projectId: string,
-  presetId = "robotics_rl",
+  presetId = "general_ml",
 ): Promise<EvidenceMatrixState> {
   const saved = await readJSON<EvidenceMatrixState>(matrixFile(projectId));
   if (saved?.schema === 1 && Array.isArray(saved.columns)) return saved;
@@ -231,12 +232,11 @@ export async function fillMatrixCellWithAI(
         `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 300)}`,
     )
     .join("\n");
-  const prompt = [
-    `Fill ONE evidence matrix cell in concise Chinese (<= 80 words) for dimension: "${column.label}" (${column.promptHint}).`,
-    "Include exact page anchors like [p.3] in the answer. If not mentioned, reply '原文未报告'.",
-    "",
+  const prompt = buildEvidenceMatrixCellPrompt(
+    column.label,
+    column.promptHint,
     excerpts,
-  ].join("\n");
+  );
   const res = await runIsolatedTask({
     prompt,
     signal,

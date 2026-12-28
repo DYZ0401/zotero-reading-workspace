@@ -1,5 +1,6 @@
 import { runIsolatedTask } from "./agentBridge";
 import { html } from "./dom";
+import { buildClaimCheckPrompt } from "./prompts";
 import { appendAnswer, pdfURI } from "./notes";
 import { renderSafeMarkdown } from "./render";
 import type { ReadingDocument, ReadingUnit } from "./types";
@@ -119,15 +120,11 @@ export async function verifyClaimWithAI(
         `[E${idx + 1} · p.${p.pageIndex + 1}] ${p.quote.slice(0, 420)}`,
     )
     .join("\n\n");
-  const prompt = [
-    `Verify the following note claim against the retrieved original paper passages (Paper: ${doc.blocks[0]?.quote?.slice(0, 80) || "Current Paper"}):`,
-    `Claim: "${claim}"`,
-    "",
-    "Retrieved passages:",
+  const prompt = buildClaimCheckPrompt(
+    doc.blocks[0]?.quote?.slice(0, 80) || "当前论文",
+    claim,
     context,
-    "",
-    'Reply ONLY in JSON: {"verdict": "supported"|"partial"|"unsupported", "rationale": "concise Chinese verdict with exact evidence [p.N]"}',
-  ].join("\n");
+  );
 
   const res = await runIsolatedTask({
     prompt,

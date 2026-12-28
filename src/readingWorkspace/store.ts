@@ -171,15 +171,8 @@ export async function loadProjects(
     )) || [
       {
         schema: 1,
-        id: "locomotion",
-        title: "足式运动控制",
-        papers: [],
-        glossary: "",
-      },
-      {
-        schema: 1,
-        id: "compensation",
-        title: "末端补偿",
+        id: "default",
+        title: "默认研究项目",
         papers: [],
         glossary: "",
       },

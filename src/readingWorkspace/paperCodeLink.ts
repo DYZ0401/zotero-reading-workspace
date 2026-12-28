@@ -1,5 +1,6 @@
 import { getZoteroPrefs, prefKey } from "../utils/pluginPrefs";
 import { html } from "./dom";
+import { buildCodeContextBlock } from "./prompts";
 import type { PaperRef, ReadingDocument } from "./types";
 
 export interface ExtractedCodeRepo {
@@ -108,13 +109,7 @@ export function setPaperCodeBinding(
 }
 
 export function buildCodeContextPrompt(binding?: PaperCodeBinding): string {
-  if (!binding) return "";
-  const parts: string[] = [];
-  if (binding.repoUrl)
-    parts.push(`Official code/project URL: ${binding.repoUrl}`);
-  if (binding.localDir)
-    parts.push(`Local bound code repository: ${binding.localDir}`);
-  return parts.length ? `\n\n[Code Context]\n${parts.join("\n")}` : "";
+  return buildCodeContextBlock(binding);
 }
 
 export interface CodeLinksWidgetContext {

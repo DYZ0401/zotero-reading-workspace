@@ -3,6 +3,7 @@ import { runIsolatedTask } from "./agentBridge";
 import { fingerprint } from "./document";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
+import { buildSymbolGlossaryPrompt } from "./prompts";
 import { renderSafeMarkdown } from "./render";
 import { readJSON, writeJSON } from "./store";
 import type { PaperRef, ReadingDocument } from "./types";
@@ -162,13 +163,7 @@ export async function enrichSymbolGlossaryWithAI(
     .join("\n");
   if (!sampleBlocks.trim()) return [...existing];
 
-  const prompt = [
-    "Extract key mathematical symbols, variables, and parameters defined in this paper.",
-    'Return ONLY a JSON array of objects: [{"symbol": "$x$", "meaning": "concise Chinese+English meaning", "page": 1}].',
-    "Limit to at most 30 most important symbols. Base ONLY on the excerpts below:",
-    "",
-    sampleBlocks,
-  ].join("\n");
+  const prompt = buildSymbolGlossaryPrompt(sampleBlocks);
 
   const res = await runIsolatedTask({
     prompt,

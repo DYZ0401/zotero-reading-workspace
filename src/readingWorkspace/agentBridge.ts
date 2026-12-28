@@ -41,10 +41,16 @@ import {
   getAntigravityThoughtLevelPref,
 } from "../antigravity/prefs";
 import { getClaudeRuntimeModelPref } from "../claudeCode/prefs";
+import { createClaudeBridgeCompletion } from "../claudeCode/structuredCompletion";
 import {
   formatReadingAgentError,
   runAntigravityIsolatedTask,
 } from "./antigravityTask";
+import {
+  ISOLATED_NO_TOOLS_SYSTEM_PROMPT,
+  ISOLATED_READONLY_TOOLS_SYSTEM_PROMPT,
+  buildSelectionAskPrompt,
+} from "./prompts";
 import {
   chatHistory,
   getPendingRequestId,
@@ -278,13 +284,17 @@ export class EmbeddedAgent {
     input.focus();
   }
 
-  async prepareSelectionQuestion(customPrompt?: string): Promise<void> {
+  async prepareSelectionQuestion(
+    customPrompt?: string,
+    codeContext?: string,
+  ): Promise<void> {
     await (this.mounting || this.ready);
     const input = this.body.querySelector<HTMLTextAreaElement>("#llm-input");
     if (!input || input.value.trim()) return;
-    input.value =
-      customPrompt ||
-      "请结合论文上下文，用中文解释这段文字的含义、关键概念与必要推导。公式、符号和专业术语保留原样。";
+    input.value = buildSelectionAskPrompt(
+      customPrompt || getSetting("selectionAskPrompt"),
+      codeContext,
+    );
     input.dispatchEvent(
       new this.body.ownerDocument.defaultView!.Event("input", {
         bubbles: true,
@@ -407,13 +417,29 @@ export async function runIsolatedTask(
     return { text, backend: "custom-runner" };
   }
   const system = options.system || getReadingAgentSystem();
+  const systemPrompt =
+    options.systemPrompt ||
+    (options.allowTools
+      ? ISOLATED_READONLY_TOOLS_SYSTEM_PROMPT
+      : ISOLATED_NO_TOOLS_SYSTEM_PROMPT);
   if (system === "antigravity") {
     return runAntigravityIsolatedTask({
       prompt: options.prompt,
-      systemPrompt: options.systemPrompt,
+      systemPrompt,
       signal: options.signal,
       timeoutMs: options.timeoutMs,
     });
+  }
+  if (system === "claude") {
+    const complete = createClaudeBridgeCompletion();
+    const res = await complete(options.prompt, {
+      model: getClaudeRuntimeModelPref() || "sonnet",
+      reasoning: { provider: "anthropic", level: "low" },
+      systemMessages: [systemPrompt],
+      signal: options.signal,
+      timeoutMs: options.timeoutMs ?? 180000,
+    });
+    return { text: res.text, backend: "claude" };
   }
   const cwd =
     options.cwd ||
@@ -439,11 +465,7 @@ export async function runIsolatedTask(
           ephemeral: true,
           ...permissionExecution.thread,
           ...(cwd ? { cwd } : {}),
-          developerInstructions:
-            options.systemPrompt ||
-            (options.allowTools
-              ? "Follow the prompt carefully. Use only read-only workspace or Zotero tools if needed."
-              : "Do not invoke shell, file, or MCP tools. Answer directly, concisely, and accurately based ONLY on the text provided in the user message."),
+          developerInstructions: systemPrompt,
           config: options.allowTools
             ? undefined
             : {

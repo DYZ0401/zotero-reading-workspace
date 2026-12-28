@@ -339,17 +339,11 @@ export const PORTABLE_PREF_KEYS = [
   "readingWorkspace.apiBase",
   "readingWorkspace.translationTokenLimit",
   "readingWorkspace.citationStyle",
-  "readingWorkspace.agentProjectRoot",
-  "readingWorkspace.vaultRoot",
-  "readingWorkspace.skillsRoot",
-  "readingWorkspace.readingWorkflowPath",
-  "readingWorkspace.analyticalWriterPath",
-  "readingWorkspace.wordTemplatePath",
+  "readingWorkspace.selectionAskPrompt",
+  "readingWorkspace.draftCustomSections",
+  "readingWorkspace.draftExtraPrompt",
   "readingWorkspace.wordReferenceKey",
-  "readingWorkspace.pandocPath",
-  "readingWorkspace.pythonPath",
   "readingWorkspace.pdfPrintBrowserPath",
-  "readingWorkspace.codeBindings",
 ] as const;
 
 export function exportPortablePreferences(): {

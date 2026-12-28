@@ -3,9 +3,10 @@
 面向科研工作者与工程研究者的 Zotero 10 一体化论文阅读与研究笔记工作区插件（基于 [`yilewang/llm-for-zotero@61f92e6`](https://github.com/yilewang/llm-for-zotero) 深度定制与工程化重构）。
 
 - 📖 **完整中文使用说明书**：[USER_GUIDE.md](./USER_GUIDE.md)
-- 🔧 **工程细节与设计规范**：[WORKSPACE.md](./WORKSPACE.md)
-- 📊 **版本状态与实测记录**：[WORKSPACE_STATUS.md](./WORKSPACE_STATUS.md)
-- 📜 **上游原版 README 存档**：[README_UPSTREAM.md](./README_UPSTREAM.md)
+- 📜 **开发与 AI 协作红线**：[AGENTS.md](./AGENTS.md)
+- 🔧 **架构与设计规范**：[WORKSPACE.md](./WORKSPACE.md)
+- 📊 **当前状态与验收边界**：[WORKSPACE_STATUS.md](./WORKSPACE_STATUS.md) · **版本记录**：[CHANGELOG.md](./CHANGELOG.md)
+- 📦 **上游原版 README 存档**：[README_UPSTREAM.md](./README_UPSTREAM.md)
 
 ---
 
@@ -15,24 +16,24 @@
 
 所有功能均可在 **Zotero 首选项 → 论文阅读工作区 → 阅读工作区** 以及工作区内置 **设置面板** 中手动开启或关闭，支持「全部开启（默认）」「仅保留核心功能」预设与跨设备便携 JSON 导出（自动剥离 API Key 与本机隐私路径）。
 
-| 分组 | 功能模块 | 说明 |
-| --- | --- | --- |
-| **双语阅读与交互** | `bilingualReading` | 原生 PDF 与连续图文译文双栏阅读，按句组精确对应，支持分段块锚点（`blockScrollAnchors`）同步滚动 |
-| | `originalLayoutPdf` | 无缝切换 PDF2zh 按原文版式翻译的单语 PDF 视图 |
-| | `linkedAnnotations` | 译文选段直接写入/取消原文 8 色高亮与下划线，支持 `comment` 批注查看/编辑与 `image` 区域标注映射 |
-| | `quickWordTranslate` | 短选区极速查词释义、一键加入当前项目术语表 |
-| | `hoverReferencePreview` | `Fig.` / `Table` / `Eq.` / `Sec.` / `[N]` 原位浮层预览 + 可拖拽画中画 Pin 窗格 + 本地 Zotero 文献匹配 |
-| **科研提效与复现** | `symbolGlossary` | 全文数学符号提取（支持 AI 补全与缓存）、KaTeX 原生渲染符号抽屉与公式悬停提示 |
-| | `regionCaptureAsk` | 原 PDF 鼠标拖拽框选截图，支持带图提问、公式描述、表格转换及作为图片附件嵌入笔记 |
-| | `skimTriage` | 零全文翻译 30 秒速览：方法/实验结论/局限三色分面高亮 + `#must-read` / `#skim` / `#reproduce` / `#skip` 标签 |
-| | `evidenceMatrix` | 跨论文对比矩阵（具身控制 RL / 通用 ML / 系统预设），本地/AI 填格、导出 CSV / Markdown / 独立综述笔记 |
-| | `paperToCode` | 自动识别 GitHub / GitLab / HuggingFace / 项目主页并绑定本机代码/仿真目录，提问自动带上下文 |
-| **笔记与写作辅助** | `claimVerification` | 选中笔记论断按原文 BM25 检索 + 隔离 AI 核验，一键插入动态引文与 PDF 页码证据 |
-| | `meetingOutline` | 汇总文章结构、公式图表与个人高亮批注生成 10 分钟组会汇报 Slide 提纲 |
-| | `phrasebank` | 按写作功能分类收藏、检索与复用英文学术句式 |
-| | `liveMarkdownMath` | Zotero 原生富文本编辑器内支持 GFM Markdown 快捷输入与 KaTeX 实时预览 |
-| **文献与索引** | `readingQueue` | 顶栏项目阅读队列（`+ 入队` / 上一篇 / 下一篇）与 5 阶段进度状态汇总 |
-| | `autoRelationIndex` | 基于 `Zotero.Notifier` 增量更新跨笔记引文/双向链接索引（含真实条目名称） |
+| 分组               | 功能模块                | 说明                                                                                                        |
+| ------------------ | ----------------------- | ----------------------------------------------------------------------------------------------------------- |
+| **双语阅读与交互** | `bilingualReading`      | 原生 PDF 与连续图文译文双栏阅读，按句组精确对应，支持分段块锚点（`blockScrollAnchors`）同步滚动             |
+|                    | `originalLayoutPdf`     | 无缝切换 PDF2zh 按原文版式翻译的单语 PDF 视图                                                               |
+|                    | `linkedAnnotations`     | 译文选段直接写入/取消原文 8 色高亮与下划线，支持 `comment` 批注查看/编辑与 `image` 区域标注映射             |
+|                    | `quickWordTranslate`    | 短选区极速查词释义、一键加入当前项目术语表                                                                  |
+|                    | `hoverReferencePreview` | `Fig.` / `Table` / `Eq.` / `Sec.` / `[N]` 原位浮层预览 + 可拖拽画中画 Pin 窗格 + 本地 Zotero 文献匹配       |
+| **科研提效与复现** | `symbolGlossary`        | 全文数学符号提取（支持 AI 补全与缓存）、KaTeX 原生渲染符号抽屉与公式悬停提示                                |
+|                    | `regionCaptureAsk`      | 原 PDF 鼠标拖拽框选截图，支持带图提问、公式描述、表格转换及作为图片附件嵌入笔记                             |
+|                    | `skimTriage`            | 零全文翻译 30 秒速览：方法/实验结论/局限三色分面高亮 + `#must-read` / `#skim` / `#reproduce` / `#skip` 标签 |
+|                    | `evidenceMatrix`        | 跨论文对比矩阵（具身控制 RL / 通用 ML / 系统预设），本地/AI 填格、导出 CSV / Markdown / 独立综述笔记        |
+|                    | `paperToCode`           | 自动识别 GitHub / GitLab / HuggingFace / 项目主页并绑定本机代码/仿真目录，提问自动带上下文                  |
+| **笔记与写作辅助** | `claimVerification`     | 选中笔记论断按原文 BM25 检索 + 隔离 AI 核验，一键插入动态引文与 PDF 页码证据                                |
+|                    | `meetingOutline`        | 汇总文章结构、公式图表与个人高亮批注生成 10 分钟组会汇报 Slide 提纲                                         |
+|                    | `phrasebank`            | 按写作功能分类收藏、检索与复用英文学术句式                                                                  |
+|                    | `liveMarkdownMath`      | Zotero 原生富文本编辑器内支持 GFM Markdown 快捷输入与 KaTeX 实时预览                                        |
+| **文献与索引**     | `readingQueue`          | 顶栏项目阅读队列（`+ 入队` / 上一篇 / 下一篇）与 5 阶段进度状态汇总                                         |
+|                    | `autoRelationIndex`     | 基于 `Zotero.Notifier` 增量更新跨笔记引文/双向链接索引（含真实条目名称）                                    |
 
 ### 2. 多 Agent 运行时与隔离后台调度
 
@@ -55,6 +56,7 @@ zotero-reading-workspace/
 │   ├── modules/preferences/    # Zotero 首选项面板 UI（readingWorkspacePanel.ts）
 │   └── readingWorkspace/       # 阅读工作区核心与各独立特性模块
 │       ├── workspace.ts        # 主协调器（生命周期、状态管理与事件调度）
+│       ├── prompts.ts          # 统一中文 Agent/翻译提示词定义与定制入口
 │       ├── settingsView.ts / projectView.ts / notesView.ts / dom.ts
 │       ├── agentBridge.ts / translationPane.ts / readerAdapter.ts
 │       ├── mineruEnrichment.ts / readingTranslation.ts / pageScrollMap.ts
@@ -83,7 +85,7 @@ zotero-reading-workspace/
 python3 scripts/install-reading-workspace.py \
   --profile /home/dyz/.zotero/zotero/0pukmm5l.default \
   --data /home/dyz/Data/Zotero \
-  --xpi releases/zotero-reading-workspace-3.9.23-reading.20.xpi \
+  --xpi releases/zotero-reading-workspace-3.9.23-reading.23.xpi \
   --pandoc /home/dyz/.zotero/zotero/0pukmm5l.default/reading-workspace/runtime/pandoc
 ```
 

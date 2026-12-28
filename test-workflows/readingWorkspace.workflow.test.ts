@@ -560,8 +560,9 @@ describe("workflow: source PDF and continuous translated article", function () {
       target,
     );
     const workflow = await workflowPrompt(pdf);
-    assert.include(workflow.prompt, "不要给每段附 PDF 页码");
-    assert.include(workflow.prompt, "research-vault-paper-reading-workflow");
+    assert.include(workflow.prompt, "不要给每段附本篇 PDF 页码");
+    assert.include(workflow.prompt, "RW_READING_REPORT");
+    assert.notInclude(workflow.prompt, "research-vault-paper-reading-workflow");
   });
   it("keeps the compact interface usable in a narrow window and captures the rendered article", async function () {
     workspace.togglePanel("read");

@@ -1,5 +1,6 @@
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
+import { buildRegionLatexPrompt, buildRegionTablePrompt } from "./prompts";
 import { appendAnswer } from "./notes";
 import type { ReaderAdapter } from "./readerAdapter";
 import type { ReadingFigure } from "./draftFigures";
@@ -287,10 +288,7 @@ export class RegionCaptureController {
     latexBtn.type = "button";
     latexBtn.addEventListener("click", () => {
       void this.cb
-        .askWithImage(
-          dataUrl,
-          `请将这张第 ${pageIndex + 1} 页截图中的数学公式精确转换为标准 LaTeX（行内 \`$...$\` / 块级 \`$$...$$\`），并用中文简述各符号含义。`,
-        )
+        .askWithImage(dataUrl, buildRegionLatexPrompt(pageIndex + 1))
         .then(() => this.closeBar())
         .catch((err) =>
           this.cb.say(err instanceof Error ? err.message : String(err), true),
@@ -301,10 +299,7 @@ export class RegionCaptureController {
     tableBtn.type = "button";
     tableBtn.addEventListener("click", () => {
       void this.cb
-        .askWithImage(
-          dataUrl,
-          `请将这张第 ${pageIndex + 1} 页的截图中的表格或数据整理为标准 Markdown 表格，保留数值与表头。`,
-        )
+        .askWithImage(dataUrl, buildRegionTablePrompt(pageIndex + 1))
         .then(() => this.closeBar())
         .catch((err) =>
           this.cb.say(err instanceof Error ? err.message : String(err), true),

@@ -1,15 +1,12 @@
+import { READING_DRAFT_OUTPUT_RULES } from "./prompts";
+
 /** Presentation rules for newly generated reading notes, never for existing user content. */
 export interface ReadingDraftText {
   markdown: string;
   report: string;
 }
 
-export const READING_DRAFT_INSTRUCTIONS = `参考既有正式 Word 笔记：正文保持分析连贯，动态引文集中在“动态引文”栏，默认只为该栏的陈述使用 {{cite item=当前父条目key}}。不要给每段附 PDF 页码、来源跳转或本篇论文的重复引文；其他论文的必要真实引用保留。图片图号和内容说明保留，不逐张堆放 PDF 页码链接。
-先阅读正文并确认哪些方法框架图、系统结构图和关键实验图有助于理解贡献。需要图片时，在本轮调用 paper_read 的 figures 模式，保持当前原 PDF 附件身份，按 figureLabels 选择相关原图；检查返回的裁剪、图注及上下文。只用工具返回的 answerToken（[[figure:ID]]）单独成行放在相应分析处或“关键图或公式”栏，并在相邻段落写图号、中文说明和它支持的结论。不要只写“见图”、编造 ID、写文件路径、输出普通 Markdown 图片链接或用整页截图替代关键图。工具只写自身的图片缓存；笔记内嵌与 Word 导出由宿主完成，不由 Agent 修改正式文件。没有有用的图可以不放图；提取失败时保留可核实的文字分析，不插占位图，并在下述报告中说明。
-正式正文只包含既定精读栏目，不添加“原文读取与核验范围”“未核验事项”等过程章节。必要的不确定性仍在相关结论中自然说明。实际读取范围、图片提取失败和未核验事项仅放在末尾的独立注释报告中，供预览界面提示，不能写入笔记或 Word：
-<!-- RW_READING_REPORT
-实际读取范围及需要用户注意的未完成事项；没有额外事项时简短说明即可。
--->`;
+export const READING_DRAFT_INSTRUCTIONS = READING_DRAFT_OUTPUT_RULES;
 
 function reportHeading(value: string): boolean {
   const label = value

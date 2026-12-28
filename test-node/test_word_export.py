@@ -1,6 +1,7 @@
 import importlib.util
 import json
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -13,7 +14,24 @@ ROOT = Path(__file__).resolve().parents[1]
 SPEC = importlib.util.spec_from_file_location("reading_export", ROOT / "addon/content/reading-workspace/export_note.py")
 EXPORT = importlib.util.module_from_spec(SPEC)
 SPEC.loader.exec_module(EXPORT)
-PANDOC = json.loads((ROOT / ".runtime/runtime-lock.json").read_text())["pandoc"]["binary"]
+
+
+def resolve_pandoc():
+    lock_file = ROOT / ".runtime/runtime-lock.json"
+    if lock_file.exists():
+        candidate = Path(json.loads(lock_file.read_text())["pandoc"]["binary"])
+        if candidate.exists():
+            return str(candidate)
+    local_bin = next((ROOT / ".runtime/pandoc").rglob("bin/pandoc"), None)
+    if local_bin and local_bin.exists():
+        return str(local_bin)
+    found = shutil.which("pandoc")
+    if found:
+        return found
+    raise FileNotFoundError("Could not locate pandoc binary in .runtime/pandoc or PATH")
+
+
+PANDOC = resolve_pandoc()
 NS = {"w": EXPORT.W, "m": "http://schemas.openxmlformats.org/officeDocument/2006/math"}
 
 
