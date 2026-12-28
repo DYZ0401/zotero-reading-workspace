@@ -6,15 +6,17 @@ import {
   getClaudeRuntimeModelPref,
   getCodexRuntimeModelPref,
   getOrStartAgyClient,
-  loadAntigravityPickerModelCatalog,
-  loadCodexAppServerModelCatalog,
-  prepareAgyPickerLaunchOptions,
   setAntigravityBinaryPathPref,
   setAntigravityRuntimeModelPref,
   setAntigravityThoughtLevelPref,
   setClaudeRuntimeModelPref,
   setCodexRuntimeModelPref,
 } from "./host/agentHost";
+import {
+  loadAntigravityPickerModelCatalog,
+  loadCodexAppServerModelCatalog,
+  prepareAgyPickerLaunchOptions,
+} from "./host/panelHost";
 import { formatReadingAgentError } from "./agentBridge";
 import {
   getIOUtils,

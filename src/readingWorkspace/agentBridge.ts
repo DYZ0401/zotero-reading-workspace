@@ -1,5 +1,4 @@
 import {
-  applyAntigravityModePreferenceChange,
   createClaudeBridgeCompletion,
   extractCodexAppServerThreadId,
   extractCodexAppServerTurnId,
@@ -8,8 +7,6 @@ import {
   getClaudeRuntimeModelPref,
   getCodexReasoningModePref,
   getCodexRuntimeModelPref,
-  resolveCodexNativeRuntimeCwd,
-  resolveCodexPermissionExecution,
   resolveCodexRuntimeModel,
   resolveSharedCodexAppServerPath,
   runCodexAppServerTurnOnCachedProcess,
@@ -20,6 +17,7 @@ import { noteReadyAnswer } from "./host/noteHost";
 import {
   activeContextPanelStateSync,
   allocateTornSurface,
+  applyAntigravityModePreferenceChange,
   bindStandalonePanelHost,
   chatHistory,
   clearPanelHostBinding,
@@ -33,6 +31,8 @@ import {
   mountPanelShell,
   provisionDefaultPaperConversation,
   refreshChat,
+  resolveCodexNativeRuntimeCwd,
+  resolveCodexPermissionExecution,
   selectedImageCache,
   selectedPaperContextCache,
   setRuntimeConversationSystemEnabled,

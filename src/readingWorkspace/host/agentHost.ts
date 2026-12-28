@@ -2,8 +2,9 @@
  * Thin upstream bridge for headless agent runtimes (Codex App Server,
  * Antigravity CLI, Claude Bridge), figure extraction, and run-event traces.
  *
- * Strictly excludes `modules/contextPanel/*` so headless modules and Node unit
- * tests never depend on UI/panel mount code.
+ * Strictly excludes `modules/contextPanel/*` and runtime/catalog helpers that
+ * transitively import `.md` skill assets so headless modules, Node unit tests,
+ * and `test-workflows/` bundling never require UI panel or asset loaders.
  */
 
 export {
@@ -16,7 +17,6 @@ export {
   AgyNotFoundError,
   getOrStartAgyClient,
 } from "../../antigravity/agyProcess";
-export { applyAntigravityModePreferenceChange } from "../../antigravity/modePreference";
 export {
   getAntigravityBinaryPathPref,
   getAntigravityRuntimeModelPref,
@@ -30,10 +30,6 @@ export {
   createAntigravityReaderCompletion,
 } from "../../antigravity/readerCompletion";
 export {
-  loadAntigravityPickerModelCatalog,
-  prepareAgyPickerLaunchOptions,
-} from "../../antigravity/runtime";
-export {
   getClaudeBridgeMode,
   getClaudeBridgeNodePathPref,
   getClaudeBridgeUrl,
@@ -46,15 +42,12 @@ export {
   getEffectiveCodexAppServerBinaryPath,
   resolveSharedCodexAppServerPath,
 } from "../../codexAppServer/binaryPath";
-export { loadCodexAppServerModelCatalog } from "../../codexAppServer/modelCatalog";
-export { resolveCodexPermissionExecution } from "../../codexAppServer/permissionProfiles";
 export {
   getCodexReasoningModePref,
   getCodexRuntimeModelPref,
   resolveCodexRuntimeModel,
   setCodexRuntimeModelPref,
 } from "../../codexAppServer/prefs";
-export { resolveCodexNativeRuntimeCwd } from "../../codexAppServer/runtimeCwd";
 export {
   extractCodexAppServerThreadId,
   extractCodexAppServerTurnId,

@@ -1,10 +1,8 @@
 import { config, version } from "../../package.json";
 import { ReadingWorkspace, html } from "./workspace";
 import { writeJSON } from "./store";
-import {
-  getCodexRuntimeModelPref,
-  resolveCodexNativeRuntimeCwd,
-} from "./host/agentHost";
+import { getCodexRuntimeModelPref } from "./host/agentHost";
+import { resolveCodexNativeRuntimeCwd } from "./host/panelHost";
 import {
   applyFeaturePreset,
   getAllFeatureFlags,
