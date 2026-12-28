@@ -1,5 +1,4 @@
 import { exportArticlePDF, exportLayoutPDF } from "./articleExport";
-import { fingerprint } from "./document";
 import { html, pickOpenFile, pickSaveFile } from "./dom";
 import { fileTitle } from "./exporting";
 import type { FigureTranslation } from "./figureTranslation";
@@ -14,6 +13,7 @@ import {
   estimateTokens,
   exportBilingualSidecar,
   importBilingualSidecar,
+  matchSidecarUnit,
   saveArticleTranslation,
   translateArticle,
   type ArticleEngine,
@@ -221,25 +221,24 @@ export class TranslationController {
     const title = String(
       (this.ctx.attachment.parentItem || this.ctx.attachment).getField("title"),
     );
-    const ranked = this.siblingPDFs()
-      .filter(
-        (i) =>
-          translationScore(
-            {
-              key: i.key,
-              title: String(i.getField("title")),
-              filename: i.attachmentFilename,
-            },
-            title,
-          ) > 0,
-      )
-      .sort((a, b) => b.dateModified.localeCompare(a.dateModified));
-    const mono = ranked.find((i) =>
-      /(?:^|[_.\s-])mono(?:[_.\s-]|$)|版式译文|中文译文/i.test(
-        i.attachmentFilename + " " + i.getField("title"),
-      ),
+    const siblings = this.siblingPDFs().sort((a, b) =>
+      b.dateModified.localeCompare(a.dateModified),
     );
-    const dual = ranked.find((i) =>
+    const mono = siblings.find(
+      (i) =>
+        translationScore(
+          {
+            key: i.key,
+            title: String(i.getField("title")),
+            filename: i.attachmentFilename,
+          },
+          title,
+        ) > 0 &&
+        /(?:^|[_.\s-])mono(?:[_.\s-]|$)|版式译文|中文译文/i.test(
+          i.attachmentFilename + " " + i.getField("title"),
+        ),
+    );
+    const dual = siblings.find((i) =>
       /(?:^|[_.\s-])(?:dual|compare)(?:[_.\s-]|$)|双语对照/i.test(
         i.attachmentFilename + " " + i.getField("title"),
       ),
@@ -267,11 +266,11 @@ export class TranslationController {
     const title = String(
       (this.ctx.attachment.parentItem || this.ctx.attachment).getField("title"),
     );
-    return this.siblingPDFs()
+    const found = this.siblingPDFs()
       .filter((i) =>
         key
           ? i.key === key
-          : /(?:^|[_.\s-])mono(?:[_.\s-]|$)|版式译文/i.test(
+          : /(?:^|[_.\s-])mono(?:[_.\s-]|$)|版式译文|中文译文/i.test(
               i.attachmentFilename + " " + i.getField("title"),
             ),
       )
@@ -287,6 +286,7 @@ export class TranslationController {
           ) > 0,
       )
       .sort((a, b) => b.dateModified.localeCompare(a.dateModified))[0];
+    return found || (!key ? this.availableLayoutPDFs().dual : undefined);
   }
 
   async layoutPDF(): Promise<void> {
@@ -351,6 +351,16 @@ export class TranslationController {
         const engine =
           engineOverride ||
           (refine ? codexRefinementEngine() : configuredArticleEngine());
+        const allTranslatable =
+          document.units?.filter((u) => u.translatable !== false) || [];
+        const scopeIds = ids !== undefined ? new Set(ids) : undefined;
+        const scopeUnits = scopeIds
+          ? allTranslatable.filter((u) => scopeIds.has(u.blockId))
+          : allTranslatable;
+        const completedInRun = new Set<string>();
+        if (scopeUnits.length > 0 && !this.ctx.isClosed()) {
+          this.ctx.articleView.setProgress(0, scopeUnits.length);
+        }
         try {
           await translateArticle(document, snapshot, engine, {
             signal,
@@ -370,13 +380,26 @@ export class TranslationController {
             progress: (value, changedIds) => {
               if (this.ctx.isClosed()) return;
               this.ctx.articleView.update(value, changedIds);
-              const units =
-                document.units?.filter((u) => u.translatable !== false) || [];
-              const done = units.filter(
-                (u) => value.rows[u.blockId]?.status === "complete",
-              ).length;
-              this.ctx.articleView.setProgress(done, units.length);
-              this.ctx.say(`已译 ${done}/${units.length} 句组`);
+              if (changedIds?.length) {
+                for (const id of changedIds) {
+                  if (value.rows[id]?.status === "complete") {
+                    completedInRun.add(id);
+                  }
+                }
+              }
+              const total = scopeUnits.length;
+              if (total <= 0) return;
+              const done = force
+                ? scopeUnits.filter((u) => completedInRun.has(u.blockId)).length
+                : scopeUnits.filter(
+                    (u) => value.rows[u.blockId]?.status === "complete",
+                  ).length;
+              this.ctx.articleView.setProgress(done, total);
+              this.ctx.say(
+                scopeIds
+                  ? `已译本次 ${done}/${total} 句组`
+                  : `已译 ${done}/${total} 句组`,
+              );
             },
           });
         } finally {
@@ -511,9 +534,9 @@ export class TranslationController {
     let skippedExisting = 0;
     const matchedSidecarEntries = new Set<BilingualSidecar["units"][number]>();
     for (const unit of document.units || []) {
-      const match =
-        byId.get(unit.blockId) ||
-        byHash.get(unit.contentHash || fingerprint(unit.quote));
+      const match = matchSidecarUnit(unit, byId, byHash, {
+        preferHashOnly: shaMismatch,
+      });
       if (!match?.text) continue;
       matchedCount++;
       matchedSidecarEntries.add(match);
@@ -521,7 +544,9 @@ export class TranslationController {
         skippedExisting++;
       }
     }
-    const importedCount = importBilingualSidecar(document, snapshot, parsed);
+    const importedCount = importBilingualSidecar(document, snapshot, parsed, {
+      preferHashOnly: shaMismatch,
+    });
     const unmatchedCount = Math.max(
       0,
       parsed.units.length - matchedSidecarEntries.size,

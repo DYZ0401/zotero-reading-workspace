@@ -23,7 +23,11 @@ import {
   matchSymbolsInExpression,
   stripMathDelimiters,
 } from "../src/readingWorkspace/symbolGlossary";
-import { appendGlossaryTerm } from "../src/readingWorkspace/quickLookup";
+import {
+  appendGlossaryTerm,
+  lookupSelectionText,
+} from "../src/readingWorkspace/quickLookup";
+import { formatPdf2zhGlossaryCsv } from "../src/readingWorkspace/pdf2zh";
 import {
   filterPhrasebank,
   type PhraseEntry,
@@ -876,4 +880,255 @@ test("formatAnnotationsMarkdown groups by color with zotero://open-pdf links and
     if (prevZotero === undefined) delete (globalThis as any).Zotero;
     else (globalThis as any).Zotero = prevZotero;
   }
+});
+
+test("inspectWorkspaceCache and cleanWorkspaceCache preserve cache files belonging to other libraries", async () => {
+  const tmp = mkdtempSync(join(tmpdir(), "rw-cache-multilib-"));
+  const sameLibKeep = join(tmp, "article-same-keep.json");
+  const sameLibOrphan = join(tmp, "article-same-orphan.json");
+  const otherLibFile = join(tmp, "article-other-lib.json");
+  const legacyNoLibOrphan = join(tmp, "article-legacy-orphan.json");
+  writeFileSync(
+    sameLibKeep,
+    JSON.stringify({
+      paper: {
+        libraryURI: "http://zotero.org/users/1/items",
+        itemKey: "KEEP1",
+        attachmentKey: "ATT1",
+      },
+    }),
+  );
+  writeFileSync(
+    sameLibOrphan,
+    JSON.stringify({
+      paper: {
+        libraryURI: "http://zotero.org/users/1/items",
+        itemKey: "DEAD1",
+        attachmentKey: "DEAD2",
+      },
+    }),
+  );
+  writeFileSync(
+    otherLibFile,
+    JSON.stringify({
+      paper: {
+        libraryURI: "http://zotero.org/groups/99/items",
+        itemKey: "GROUP_ITEM_1",
+        attachmentKey: "GROUP_ATT_1",
+      },
+    }),
+  );
+  writeFileSync(
+    legacyNoLibOrphan,
+    JSON.stringify({
+      paper: {
+        itemKey: "LEGACY_DEAD",
+        attachmentKey: "LEGACY_ATT",
+      },
+    }),
+  );
+
+  const { readdirSync, statSync, readFileSync, unlinkSync, existsSync } =
+    await import("node:fs");
+  const prevIO = (globalThis as any).IOUtils;
+  (globalThis as any).IOUtils = {
+    getChildren: async (dir: string) =>
+      readdirSync(dir).map((name) => join(dir, name)),
+    stat: async (p: string) => {
+      const s = statSync(p);
+      return { type: s.isDirectory() ? "directory" : "regular", size: s.size };
+    },
+    read: async (p: string) => new Uint8Array(readFileSync(p)),
+    remove: async (p: string) => unlinkSync(p),
+  };
+  try {
+    const active = new Set(["KEEP1", "ATT1"]);
+    const libURI = "http://zotero.org/users/1/items";
+    const stats = await inspectWorkspaceCache(active, tmp, libURI);
+    assert.equal(stats.totalFiles, 4);
+    assert.equal(stats.orphanFiles, 2);
+
+    const cleaned = await cleanWorkspaceCache("orphans", active, tmp, libURI);
+    assert.equal(cleaned.removedFiles, 2);
+    assert.equal(existsSync(sameLibKeep), true);
+    assert.equal(existsSync(otherLibFile), true);
+    assert.equal(existsSync(sameLibOrphan), false);
+    assert.equal(existsSync(legacyNoLibOrphan), false);
+  } finally {
+    if (prevIO === undefined) delete (globalThis as any).IOUtils;
+    else (globalThis as any).IOUtils = prevIO;
+    rmSync(tmp, { recursive: true, force: true });
+  }
+});
+
+test("formatPdf2zhGlossaryCsv escapes commas, quotes, and newlines with RFC-4180 quoting", () => {
+  const csv = formatPdf2zhGlossaryCsv(
+    [
+      "policy = 策略",
+      'end-to-end, "RL" = 端到端, "强化学习"',
+      "plain term : 普通术语",
+    ].join("\n"),
+  );
+  assert.equal(
+    csv,
+    [
+      "policy,策略",
+      '"end-to-end, ""RL""","端到端, ""强化学习"""',
+      "plain term,普通术语",
+    ].join("\n"),
+  );
+});
+
+test("lookupSelectionText aborts promptly and preserves meaningful fast-engine errors when runtime is unavailable", async () => {
+  // 1. Aborted signal during fast engine failure stops immediately without fallback
+  const abortCtrl = new AbortController();
+  let fallbackCalls = 0;
+  await assert.rejects(
+    () =>
+      lookupSelectionText("torque", "joint torque", abortCtrl.signal, {
+        engine: {
+          label: "mock",
+          translate: async () => {
+            abortCtrl.abort();
+            throw new Error("network aborted");
+          },
+        },
+        runTask: async () => {
+          fallbackCalls++;
+          return { text: "fallback", backend: "codex" };
+        },
+      }),
+    /已取消任务/,
+  );
+  assert.equal(fallbackCalls, 0);
+
+  // 2. Fallback runtime unavailable rethrows meaningful fast error (e.g. HTTP 429)
+  const rateLimitErr = new Error("Google 翻译直连请求过于频繁（HTTP 429）");
+  await assert.rejects(
+    () =>
+      lookupSelectionText(
+        "locomotion",
+        "legged locomotion",
+        new AbortController().signal,
+        {
+          engine: {
+            label: "google-direct",
+            translate: async () => {
+              throw rateLimitErr;
+            },
+          },
+          runTask: async () => {
+            throw new Error("后台 Codex 会话未建立");
+          },
+        },
+      ),
+    /HTTP 429/,
+  );
+
+  // 3. Fallback non-runtime error is still surfaced as-is
+  await assert.rejects(
+    () =>
+      lookupSelectionText(
+        "locomotion",
+        "legged locomotion",
+        new AbortController().signal,
+        {
+          engine: {
+            label: "google-direct",
+            translate: async () => {
+              throw new Error("empty");
+            },
+          },
+          runTask: async () => {
+            throw new Error("模型输出被截断");
+          },
+        },
+      ),
+    /模型输出被截断/,
+  );
+});
+
+test("fetchExternalCitationMeta verifies OpenAlex title-search similarity and year across top 3 results", async () => {
+  const seenUrls: string[] = [];
+  // Matches second candidate with year delta <= 1, skips unrelated first candidate
+  const matched = await fetchExternalCitationMeta(
+    {
+      index: "3",
+      raw: "Lee et al. (2020) Learning quadrupedal locomotion over challenging terrain",
+      title: "Learning quadrupedal locomotion over challenging terrain",
+      year: "2020",
+    },
+    undefined,
+    (async (_method: string, url: string) => {
+      seenUrls.push(url);
+      return {
+        status: 200,
+        response: {
+          results: [
+            {
+              title: "Unrelated cooking recipe optimization with heat",
+              publication_year: 2020,
+              cited_by_count: 99,
+            },
+            {
+              title:
+                "Learning quadrupedal locomotion over challenging terrain in simulation",
+              publication_year: 2021,
+              cited_by_count: 500,
+            },
+          ],
+        },
+      };
+    }) as any,
+  );
+  assert.match(seenUrls[0], /per-page=3/);
+  assert.equal(matched?.source, "openalex");
+  assert.equal(matched?.year, 2021);
+  assert.equal(matched?.citationCount, 500);
+
+  // Rejects unrelated or year-mismatched candidates and returns null
+  const rejectedYear = await fetchExternalCitationMeta(
+    {
+      index: "4",
+      raw: "Author (2015) Unique Robot Control Algorithm",
+      title: "Unique Robot Control Algorithm",
+      year: "2015",
+    },
+    undefined,
+    (async () => ({
+      status: 200,
+      response: {
+        results: [
+          {
+            title: "Unique Robot Control Algorithm",
+            publication_year: 2024,
+            cited_by_count: 10,
+          },
+        ],
+      },
+    })) as any,
+  );
+  assert.equal(rejectedYear, null);
+
+  const rejectedTitle = await fetchExternalCitationMeta(
+    {
+      index: "5",
+      raw: "Author (2022) Tactile Dexterous Hand Manipulation",
+      title: "Tactile Dexterous Hand Manipulation",
+      year: "2022",
+    },
+    undefined,
+    (async () => ({
+      status: 200,
+      response: {
+        results: [
+          {
+            title: "Financial Market Portfolio Forecasting",
+            publication_year: 2022,
+          },
+        ],
+      },
+    })) as any,
+  );
+  assert.equal(rejectedTitle, null);
 });

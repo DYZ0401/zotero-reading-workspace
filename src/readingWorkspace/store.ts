@@ -120,14 +120,26 @@ async function isOrphanCacheFile(
   filePath: string,
   name: string,
   activeItemKeys: ReadonlySet<string>,
+  libraryURI?: string,
 ): Promise<boolean> {
   if (!activeItemKeys.size || !ORPHAN_CACHE_PREFIX_RE.test(name)) return false;
   const bytes = await readFileBytes(filePath);
   if (!bytes) return false;
   try {
     const parsed = JSON.parse(new TextDecoder().decode(bytes)) as {
-      paper?: { itemKey?: unknown; attachmentKey?: unknown };
+      paper?: {
+        libraryURI?: unknown;
+        itemKey?: unknown;
+        attachmentKey?: unknown;
+      };
     };
+    const fileLibraryURI =
+      typeof parsed?.paper?.libraryURI === "string"
+        ? parsed.paper.libraryURI
+        : "";
+    if (libraryURI && fileLibraryURI && fileLibraryURI !== libraryURI) {
+      return false;
+    }
     const itemKey =
       typeof parsed?.paper?.itemKey === "string" ? parsed.paper.itemKey : "";
     const attachmentKey =
@@ -147,6 +159,7 @@ async function isOrphanCacheFile(
 export async function inspectWorkspaceCache(
   activeItemKeys?: ReadonlySet<string>,
   dirOverride?: string,
+  libraryURI?: string,
 ): Promise<WorkspaceCacheStats> {
   const stats: WorkspaceCacheStats = {
     totalFiles: 0,
@@ -163,7 +176,12 @@ export async function inspectWorkspaceCache(
     stats.totalBytes += file.size;
     if (
       activeItemKeys?.size &&
-      (await isOrphanCacheFile(file.path, file.name, activeItemKeys))
+      (await isOrphanCacheFile(
+        file.path,
+        file.name,
+        activeItemKeys,
+        libraryURI,
+      ))
     ) {
       stats.orphanFiles++;
       stats.orphanBytes += file.size;
@@ -185,6 +203,7 @@ export async function cleanWorkspaceCache(
   mode: "exports" | "orphans",
   activeItemKeys?: ReadonlySet<string>,
   dirOverride?: string,
+  libraryURI?: string,
 ): Promise<{ removedFiles: number; freedBytes: number }> {
   const io = getIOUtils();
   if (!io?.remove) return { removedFiles: 0, freedBytes: 0 };
@@ -209,7 +228,9 @@ export async function cleanWorkspaceCache(
   if (!activeItemKeys?.size) return { removedFiles: 0, freedBytes: 0 };
   const rootFiles = await listDirFiles(root);
   for (const file of rootFiles) {
-    if (await isOrphanCacheFile(file.path, file.name, activeItemKeys)) {
+    if (
+      await isOrphanCacheFile(file.path, file.name, activeItemKeys, libraryURI)
+    ) {
       try {
         await io.remove(file.path, { ignoreAbsent: true });
         removedFiles++;

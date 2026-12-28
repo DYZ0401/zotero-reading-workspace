@@ -33,6 +33,25 @@ export type PDF2zhTransport = (
   json(): Promise<any>;
   arrayBuffer(): Promise<ArrayBuffer>;
 }>;
+function escapeCsvField(value: string): string {
+  return /[,"\r\n]/.test(value) ? `"${value.replace(/"/g, '""')}"` : value;
+}
+
+export function formatPdf2zhGlossaryCsv(glossary: string): string {
+  return String(glossary || "")
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => /[=：:]/.test(line))
+    .map((line) => {
+      const parts = line.split(/[=：:]/);
+      const src = parts[0]?.trim() || "";
+      const tgt = parts.slice(1).join("=").trim();
+      return src && tgt ? `${escapeCsvField(src)},${escapeCsvField(tgt)}` : "";
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 export async function translateLayoutPDF(
   attachment: Zotero.Item,
   signal: AbortSignal,
@@ -95,21 +114,9 @@ export async function translateLayoutPDF(
     await writeJSON(name, job);
     progress("正在提交版式翻译，接收任务编号后可暂停等待…");
     const cfg = configuration();
-    const glossaryLines = String(options?.glossary || "")
-      .split(/\r?\n/)
-      .map((line) => line.trim())
-      .filter((line) => /[=：:]/.test(line));
     const glossaryPayload =
-      glossaryLines.length && cfg.disableGlossary !== true
-        ? glossaryLines
-            .map((line) => {
-              const parts = line.split(/[=：:]/);
-              const src = parts[0]?.trim() || "";
-              const tgt = parts.slice(1).join("=").trim();
-              return src && tgt ? `${src},${tgt}` : "";
-            })
-            .filter(Boolean)
-            .join("\n")
+      cfg.disableGlossary !== true
+        ? formatPdf2zhGlossaryCsv(options?.glossary || "")
         : "";
     // Once submitted, receive and persist the acknowledgement even if waiting was cancelled.
     const result = await request("/translate", {

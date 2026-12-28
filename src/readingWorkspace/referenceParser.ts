@@ -600,6 +600,50 @@ function refMetaCacheName(ref: ParsedReference): string {
   return `ref-meta-${fingerprint(identity.toLowerCase())}.json`;
 }
 
+function openAlexDistinctiveTokens(normTitle: string): string[] {
+  return normTitle
+    .split(/\s+/)
+    .filter((w) => w.length >= 4 && !TITLE_STOPWORDS.has(w));
+}
+
+function matchesOpenAlexCandidate(ref: ParsedReference, oa: any): boolean {
+  if (typeof oa?.title !== "string" || !oa.title.trim()) return false;
+  const refYear = ref.year ? Number(ref.year) : NaN;
+  const oaYear = Number(oa.publication_year);
+  if (
+    Number.isFinite(refYear) &&
+    refYear > 0 &&
+    Number.isFinite(oaYear) &&
+    oaYear > 0 &&
+    Math.abs(oaYear - refYear) > 1
+  ) {
+    return false;
+  }
+  if (!ref.title) return false;
+  const normRef = normalizeQuote(ref.title);
+  const normCand = normalizeQuote(String(oa.title));
+  if (!normRef || !normCand) return false;
+  if (
+    normRef.length >= 15 &&
+    normCand.length >= 15 &&
+    (normCand.includes(normRef) || normRef.includes(normCand))
+  ) {
+    return true;
+  }
+  const refTokens = new Set(openAlexDistinctiveTokens(normRef));
+  const candTokens = new Set(openAlexDistinctiveTokens(normCand));
+  if (!refTokens.size || !candTokens.size) {
+    return normRef === normCand;
+  }
+  let overlap = 0;
+  for (const tok of refTokens) {
+    if (candTokens.has(tok)) overlap++;
+  }
+  const recall = overlap / refTokens.size;
+  const jaccard = overlap / (refTokens.size + candTokens.size - overlap);
+  return (refTokens.size >= 2 ? Math.max(recall, jaccard) : jaccard) >= 0.65;
+}
+
 /** Explicit, user-triggered lookup of abstract/TL;DR via Semantic Scholar / OpenAlex (cached locally). */
 export async function fetchExternalCitationMeta(
   ref: ParsedReference,
@@ -697,9 +741,13 @@ export async function fetchExternalCitationMeta(
   if (!result && (ref.doi || ref.title)) {
     const oaUrl = ref.doi
       ? `https://api.openalex.org/works/https://doi.org/${encodeURIComponent(ref.doi)}`
-      : `https://api.openalex.org/works?search=${encodeURIComponent(ref.title!)}&per-page=1`;
+      : `https://api.openalex.org/works?search=${encodeURIComponent(ref.title!)}&per-page=3`;
     const oaRaw = await getJson(oaUrl);
-    const oa = oaRaw?.results?.[0] || oaRaw;
+    const oa = ref.doi
+      ? oaRaw?.results?.[0] || oaRaw
+      : (Array.isArray(oaRaw?.results) ? oaRaw.results.slice(0, 3) : []).find(
+          (candidate: any) => matchesOpenAlexCandidate(ref, candidate),
+        );
     if (oa?.title) {
       result = {
         title: String(oa.title),

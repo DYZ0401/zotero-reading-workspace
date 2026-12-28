@@ -5,6 +5,7 @@ import {
   configuredArticleEngine,
   exportBilingualSidecar,
   importBilingualSidecar,
+  loadArticleTranslation,
   normalizeGooglePlaceholders,
   protectReadingUnit,
   sanitizeSidecarEngine,
@@ -12,7 +13,10 @@ import {
   translateGoogleDirect,
   type ArticleTranslation,
 } from "../src/readingWorkspace/readingTranslation";
-import { selectViewportPriorityBatch } from "../src/readingWorkspace/translationController";
+import {
+  TranslationController,
+  selectViewportPriorityBatch,
+} from "../src/readingWorkspace/translationController";
 import type { ReadingDocument } from "../src/readingWorkspace/types";
 
 function withMockZotero(
@@ -826,4 +830,320 @@ test("selectViewportPriorityBatch favors current page, then next page, then near
   assert.equal(selectViewportPriorityBatch(batches, 3), 3);
   assert.equal(selectViewportPriorityBatch(batches, 2), 3);
   assert.equal(selectViewportPriorityBatch(batches, 6), 1);
+});
+
+test("importBilingualSidecar verifies ID matches and supports preferHashOnly mode", () => {
+  const doc = makeDoc(["Alpha sentence.", "Beta sentence.", "Gamma sentence."]);
+  const snap = makeSnapshot(doc);
+  const sidecar = {
+    schema: 1 as const,
+    paper: doc.paper,
+    glossary: "",
+    units: [
+      {
+        id: "u-0",
+        source: "Completely different source!",
+        contentHash: "wrong-hash",
+        text: "错误译文不应导入",
+        engine: "test",
+      },
+      {
+        id: "u-1",
+        source: doc.units![1].quote,
+        contentHash: doc.units![1].contentHash,
+        text: "乙译文",
+        engine: "test",
+      },
+      {
+        id: "old-id-gamma",
+        source: doc.units![2].quote,
+        contentHash: doc.units![2].contentHash,
+        text: "丙译文",
+        engine: "test",
+      },
+    ],
+  };
+
+  // Default mode rejects mismatched ID entry (u-0) and imports verified u-1 and hash-matched u-2
+  const importedNormal = importBilingualSidecar(doc, snap, sidecar);
+  assert.equal(importedNormal, 2);
+  assert.equal(snap.rows["u-0"], undefined);
+  assert.equal(snap.rows["u-1"]?.text, "乙译文");
+  assert.equal(snap.rows["u-2"]?.text, "丙译文");
+
+  // preferHashOnly ignores ID-only matches even if source matches when hash doesn't
+  const snapHashOnly = makeSnapshot(doc);
+  const importedHashOnly = importBilingualSidecar(
+    doc,
+    snapHashOnly,
+    {
+      schema: 1,
+      paper: doc.paper,
+      glossary: "",
+      units: [
+        {
+          id: "u-0",
+          source: doc.units![0].quote,
+          contentHash: "stale-hash",
+          text: "仅ID匹配不应导入",
+          engine: "test",
+        },
+        {
+          id: "moved-id",
+          source: "different-source-label",
+          contentHash: doc.units![1].contentHash,
+          text: "哈希匹配应导入",
+          engine: "test",
+        },
+      ],
+    },
+    { preferHashOnly: true },
+  );
+  assert.equal(importedHashOnly, 1);
+  assert.equal(snapHashOnly.rows["u-0"], undefined);
+  assert.equal(snapHashOnly.rows["u-1"]?.text, "哈希匹配应导入");
+});
+
+test("loadArticleTranslation recovers shifted blockIds by unique exact quote match only", async () => {
+  const doc = makeDoc([
+    "Unique shifted paragraph one.",
+    "Duplicated sentence.",
+    "Duplicated sentence.",
+  ]);
+  const stored: ArticleTranslation = {
+    schema: 2,
+    paper: doc.paper,
+    rows: {
+      "old-u-0": {
+        id: "old-u-0",
+        source: "Unique shifted paragraph one.",
+        text: "唯一移位段落译文。",
+        engine: "test",
+        status: "complete",
+      },
+      "old-dup-1": {
+        id: "old-dup-1",
+        source: "Duplicated sentence.",
+        text: "重复句一",
+        engine: "test",
+        status: "complete",
+      },
+      "old-dup-2": {
+        id: "old-dup-2",
+        source: "Duplicated sentence.",
+        text: "重复句二",
+        engine: "test",
+        status: "complete",
+      },
+    },
+    cache: {},
+    glossary: "",
+    usage: { input: 0, output: 0, cached: 0 },
+    retries: 0,
+    cacheHits: 0,
+    requests: 0,
+    aiRequests: 0,
+  };
+
+  const prevIO = (globalThis as any).IOUtils;
+  (globalThis as any).IOUtils = {
+    read: async () => new TextEncoder().encode(JSON.stringify(stored)),
+  };
+  await withMockZotero(
+    {},
+    {
+      Profile: { dir: "/tmp/rw-mock-profile" },
+      FileUtils: {
+        getDir: () => ({ path: "/tmp/rw-mock-profile" }),
+      },
+    },
+    async () => {
+      try {
+        const loaded = await loadArticleTranslation(doc);
+        assert.equal(loaded.rows["u-0"]?.status, "complete");
+        assert.equal(loaded.rows["u-0"]?.id, "u-0");
+        assert.equal(loaded.rows["u-0"]?.text, "唯一移位段落译文。");
+        assert.equal(loaded.rows["u-1"], undefined);
+        assert.equal(loaded.rows["u-2"], undefined);
+      } finally {
+        if (prevIO === undefined) delete (globalThis as any).IOUtils;
+        else (globalThis as any).IOUtils = prevIO;
+      }
+    },
+  );
+});
+
+test("TranslationController.existingLayoutPDF matches 中文译文 and falls back to dual PDF", async () => {
+  const makeItem = (
+    id: number,
+    key: string,
+    title: string,
+    filename: string,
+    dateModified: string,
+  ) =>
+    ({
+      id,
+      key,
+      deleted: false,
+      attachmentFilename: filename,
+      dateModified,
+      isPDFAttachment: () => true,
+      getField: (field: string) => (field === "title" ? title : ""),
+    }) as any;
+
+  const parent = {
+    getField: () => "Sample Robotics Paper",
+    getAttachments: () => [1, 2, 3],
+  };
+  const attachment = { id: 1, parentItem: parent } as any;
+  const zhMono = makeItem(
+    2,
+    "ZH1",
+    "Sample Robotics Paper — 中文译文",
+    "Sample_Robotics_Paper_中文译文_1.pdf",
+    "2026-12-01",
+  );
+  const dual = makeItem(
+    3,
+    "DUAL1",
+    "Sample Robotics Paper — 双语对照",
+    "Sample_Robotics_Paper_dual.pdf",
+    "2026-12-02",
+  );
+
+  const itemsMap = new Map<number, any>([
+    [1, attachment],
+    [2, zhMono],
+    [3, dual],
+  ]);
+
+  await withMockZotero(
+    {},
+    {
+      Items: { get: (id: number) => itemsMap.get(id) },
+    },
+    async () => {
+      const controller = new TranslationController({
+        attachment,
+        layoutView: {},
+      } as any);
+      assert.equal(controller.existingLayoutPDF()?.key, "ZH1");
+
+      // Without mono PDF, falls back to dual
+      itemsMap.delete(2);
+      assert.equal(controller.existingLayoutPDF()?.key, "DUAL1");
+    },
+  );
+});
+
+test("TranslationController.translateArticleJob scopes progress to selected ids and tracks force runs accurately", async () => {
+  const doc = makeDoc(["First.", "Second.", "Third.", "Fourth."]);
+  const snapshot = makeSnapshot(doc);
+  snapshot.rows["u-0"] = {
+    id: "u-0",
+    source: "First.",
+    text: "第一。",
+    engine: "test",
+    status: "complete",
+  };
+  snapshot.rows["u-1"] = {
+    id: "u-1",
+    source: "Second.",
+    text: "第二。",
+    engine: "test",
+    status: "complete",
+  };
+
+  const progressCalls: Array<{ done: number; total: number }> = [];
+  const messages: string[] = [];
+  let cleared = 0;
+
+  const prevIO = (globalThis as any).IOUtils;
+  (globalThis as any).IOUtils = {
+    write: async () => {},
+    makeDirectory: async () => {},
+  };
+
+  await withMockZotero(
+    {},
+    { Profile: { dir: "/tmp/rw-mock-profile" } },
+    async () => {
+      try {
+        const controller = new TranslationController({
+          attachment: {} as any,
+          panel: {} as any,
+          adapter: { currentPage: 0 } as any,
+          articleView: {
+            update: () => {},
+            setProgress: (done: number, total: number) =>
+              progressCalls.push({ done, total }),
+            clearProgress: () => {
+              cleared++;
+            },
+          } as any,
+          layoutView: {} as any,
+          figureTranslation: {} as any,
+          waitReady: async () => {},
+          isClosed: () => false,
+          getDocument: () => doc,
+          getArticleTranslation: () => snapshot,
+          getReadingFormat: () => "article",
+          getProject: () => undefined,
+          getSelectedUnitIDs: () => [],
+          setReadingFormat: async () => {},
+          assertSourceUnchanged: async () => {},
+          run: async (_label, work) => work(new AbortController().signal),
+          say: (m) => messages.push(m),
+          togglePanel: () => {},
+          translateArticleJob: async () => {},
+          exportTranslatedArticle: async () => {},
+        });
+
+        // 1. Force re-translate on 2 already-complete units -> starts at 0/2, ends at 2/2
+        await controller.translateArticleJob(["u-0", "u-1"], true, false, {
+          id: "mock",
+          label: "mock",
+          ai: false,
+          maxBatchSize: 1,
+          async translate(batch) {
+            return {
+              translations: batch.units.map((u) => ({
+                id: u.id,
+                text: `重译：${u.text}`,
+              })),
+            };
+          },
+        });
+        assert.deepEqual(progressCalls[0], { done: 0, total: 2 });
+        assert.ok(progressCalls.some((p) => p.done === 2 && p.total === 2));
+        assert.ok(messages.some((m) => m === "已译本次 2/2 句组"));
+        assert.equal(cleared, 1);
+
+        // 2. Non-force partial run on 1 complete + 1 pending unit -> denominator is 2
+        progressCalls.length = 0;
+        messages.length = 0;
+        await controller.translateArticleJob(["u-1", "u-2"], false, false, {
+          id: "mock",
+          label: "mock",
+          ai: false,
+          async translate(batch) {
+            return {
+              translations: batch.units.map((u) => ({
+                id: u.id,
+                text: `新译：${u.text}`,
+              })),
+            };
+          },
+        });
+        assert.deepEqual(progressCalls[0], { done: 0, total: 2 });
+        assert.ok(progressCalls.some((p) => p.done === 1 && p.total === 2));
+        assert.ok(progressCalls.some((p) => p.done === 2 && p.total === 2));
+        assert.ok(messages.some((m) => m === "已译本次 2/2 句组"));
+        assert.equal(cleared, 2);
+      } finally {
+        if (prevIO === undefined) delete (globalThis as any).IOUtils;
+        else (globalThis as any).IOUtils = prevIO;
+      }
+    },
+  );
 });

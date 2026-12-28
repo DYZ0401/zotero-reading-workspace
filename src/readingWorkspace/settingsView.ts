@@ -157,9 +157,17 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
   const cacheSummary = html(doc, "summary", "本地缓存统计与清理");
   const cacheStatsText = html(doc, "p", "展开后计算本地工作区缓存占用。");
   const cacheActions = html(doc, "div", undefined, "rw-actions");
+  const currentLibraryURI = () =>
+    (Zotero.URI as any)?.getLibraryURI?.(attachment.libraryID) as
+      | string
+      | undefined;
   const refreshCacheStats = async () => {
     const keys = await collectActiveItemKeys(attachment.libraryID);
-    const stats = await inspectWorkspaceCache(keys);
+    const stats = await inspectWorkspaceCache(
+      keys,
+      undefined,
+      currentLibraryURI(),
+    );
     if (ctx.closed() || !cacheStatsText.isConnected) return;
     cacheStatsText.textContent = `共 ${stats.totalFiles} 个文件（${formatBytesMB(stats.totalBytes)}）· 临时导出 ${stats.exportFiles} 个（${formatBytesMB(stats.exportBytes)}）· 可清理孤立缓存 ${stats.orphanFiles} 个（${formatBytesMB(stats.orphanBytes)}）`;
   };
@@ -173,7 +181,12 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
     }),
     ctx.button("清理孤立缓存", async () => {
       const keys = await collectActiveItemKeys(attachment.libraryID);
-      const res = await cleanWorkspaceCache("orphans", keys);
+      const res = await cleanWorkspaceCache(
+        "orphans",
+        keys,
+        undefined,
+        currentLibraryURI(),
+      );
       await refreshCacheStats();
       ctx.say(
         `已清理 ${res.removedFiles} 个孤立缓存文件，释放 ${formatBytesMB(res.freedBytes)}。`,

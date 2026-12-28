@@ -34,16 +34,33 @@ export function appendGlossaryTerm(
   return lines.join("\n");
 }
 
+function isAgentRuntimeUnavailableError(err: unknown): boolean {
+  const msg = err instanceof Error ? err.message : String(err || "");
+  return /后台\s*(?:Codex|Antigravity|Claude)?\s*会话未建立|运行时.*尚未就绪|未找到|未安装|未配置|未登录|unavailable|not found|ENOENT/i.test(
+    msg,
+  );
+}
+
+export interface LookupSelectionDeps {
+  engine?: {
+    label: string;
+    translate: ReturnType<typeof configuredArticleEngine>["translate"];
+  };
+  runTask?: typeof runIsolatedTask;
+}
+
 export async function lookupSelectionText(
   text: string,
   contextSentence: string,
   signal: AbortSignal,
+  deps?: LookupSelectionDeps,
 ): Promise<QuickLookupResult> {
   const term = text.replace(/\s+/g, " ").trim();
   if (!term) throw new Error("请先选择需要查询的词或短语。");
 
   // Fast path: use configured translation engine first for single terms, or AI for contextual explanation.
-  const engine = configuredArticleEngine();
+  const engine = deps?.engine || configuredArticleEngine();
+  let fastError: unknown;
   try {
     const out = await engine.translate(
       {
@@ -63,17 +80,33 @@ export async function lookupSelectionText(
         explanation: engine.label,
       };
     }
-  } catch {
-    /* Fall back to isolated AI task when fast engine is unavailable or aborted */
+  } catch (fastErr) {
+    if (signal.aborted) throw new Error("已取消任务");
+    fastError = fastErr;
+    /* Fall back to isolated AI task when fast engine fails */
   }
 
   const prompt = buildQuickLookupPrompt(term, contextSentence);
-  const ai = await runIsolatedTask({
-    prompt,
-    signal,
-    allowTools: false,
-    timeoutMs: 45000,
-  });
+  const runTask = deps?.runTask || runIsolatedTask;
+  let ai: { text: string; backend: string };
+  try {
+    ai = await runTask({
+      prompt,
+      signal,
+      allowTools: false,
+      timeoutMs: 45000,
+    });
+  } catch (fallbackErr) {
+    if (signal.aborted) throw new Error("已取消任务");
+    if (
+      isAgentRuntimeUnavailableError(fallbackErr) &&
+      fastError instanceof Error &&
+      fastError.message.trim()
+    ) {
+      throw fastError;
+    }
+    throw fallbackErr;
+  }
   const lines = ai.text
     .split(/\r?\n/)
     .map((s) => s.trim())

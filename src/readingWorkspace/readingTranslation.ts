@@ -213,6 +213,24 @@ export async function loadArticleTranslation(
   document: ReadingDocument,
 ): Promise<ArticleTranslation> {
   const prior = await readJSON<ArticleTranslation>(name(document.paper));
+  const priorRows = Object.values(prior?.rows || {});
+  const sourceCounts = new Map<string, number>();
+  for (const row of priorRows) {
+    if (typeof row?.source === "string" && row.source) {
+      sourceCounts.set(row.source, (sourceCounts.get(row.source) || 0) + 1);
+    }
+  }
+  const uniqueCompleteBySource = new Map<string, UnitResult>();
+  for (const row of priorRows) {
+    if (
+      row?.status === "complete" &&
+      typeof row.source === "string" &&
+      row.source &&
+      sourceCounts.get(row.source) === 1
+    ) {
+      uniqueCompleteBySource.set(row.source, row);
+    }
+  }
   const rows: Record<string, UnitResult> = {};
   for (const unit of document.units || []) {
     const old = prior?.rows?.[unit.blockId];
@@ -220,8 +238,14 @@ export async function loadArticleTranslation(
       old &&
       old.source === unit.quote &&
       ["complete", "failed"].includes(old.status)
-    )
+    ) {
       rows[unit.blockId] = old;
+    } else if (unit.quote) {
+      const recovered = uniqueCompleteBySource.get(unit.quote);
+      if (recovered) {
+        rows[unit.blockId] = { ...recovered, id: unit.blockId };
+      }
+    }
     const local = document.localTranslations?.[unit.blockId];
     if (local?.text && rows[unit.blockId]?.status !== "complete")
       rows[unit.blockId] = {
@@ -1155,22 +1179,51 @@ export function exportBilingualSidecar(
   };
 }
 
-/** Import cached unit translations by unit ID or matching contentHash without re-translating. */
+export interface ImportSidecarOptions {
+  preferHashOnly?: boolean;
+}
+
+export function matchSidecarUnit(
+  unit: ReadingUnit,
+  byId: ReadonlyMap<string, BilingualSidecar["units"][number]>,
+  byHash: ReadonlyMap<string, BilingualSidecar["units"][number]>,
+  options?: ImportSidecarOptions,
+): BilingualSidecar["units"][number] | undefined {
+  const unitHash = unit.contentHash || fingerprint(unit.quote);
+  if (options?.preferHashOnly) {
+    return byHash.get(unitHash);
+  }
+  const idMatch = byId.get(unit.blockId);
+  if (
+    idMatch &&
+    (idMatch.source === unit.quote ||
+      (idMatch.contentHash && idMatch.contentHash === unitHash))
+  ) {
+    return idMatch;
+  }
+  return byHash.get(unitHash);
+}
+
+/** Import cached unit translations safely by verified unit ID or contentHash without re-translating. */
 export function importBilingualSidecar(
   document: ReadingDocument,
   snapshot: ArticleTranslation,
   sidecar: BilingualSidecar,
+  options?: ImportSidecarOptions,
 ): number {
   if (!sidecar || sidecar.schema !== 1 || !Array.isArray(sidecar.units))
     return 0;
-  const byId = new Map(sidecar.units.map((u) => [u.id, u]));
-  const byHash = new Map(sidecar.units.map((u) => [u.contentHash, u]));
+  const byId = new Map<string, BilingualSidecar["units"][number]>();
+  const byHash = new Map<string, BilingualSidecar["units"][number]>();
+  for (const u of sidecar.units) {
+    if (!u || typeof u.text !== "string" || !u.text) continue;
+    if (u.id) byId.set(u.id, u);
+    if (u.contentHash) byHash.set(u.contentHash, u);
+  }
   let imported = 0;
   for (const unit of document.units || []) {
     if (snapshot.rows[unit.blockId]?.status === "complete") continue;
-    const match =
-      byId.get(unit.blockId) ||
-      byHash.get(unit.contentHash || fingerprint(unit.quote));
+    const match = matchSidecarUnit(unit, byId, byHash, options);
     if (!match?.text) continue;
     snapshot.rows[unit.blockId] = {
       id: unit.blockId,
