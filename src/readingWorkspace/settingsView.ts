@@ -23,7 +23,7 @@ import {
   isAbsoluteLocalPath,
   openPluginPreferencesTab,
 } from "./host/fsHost";
-import { html } from "./dom";
+import { html, kbdHint } from "./dom";
 import {
   collectEnvironmentDiagnostics,
   type EnvDiagnosticItem,
@@ -600,6 +600,23 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
     portBox.append(portActions);
     form.append(portBox);
   }
+
+  const shortcutBox = html(doc, "details", undefined, "rw-feature-group");
+  shortcutBox.append(html(doc, "summary", "快捷键速查"));
+  const shortcuts: ReadonlyArray<[string, string]> = [
+    ["Ctrl/Cmd+Shift+F", "在译文与原文中查找"],
+    ["Alt+S", "打开/关闭公式符号表"],
+    ["Alt+C", "开启/取消 PDF 区域框选提问"],
+    ["Alt+← / Alt+→", "在长文跳转历史中返回 / 前进"],
+    ["Alt+[ / Alt+]", "切换项目阅读队列上一篇 / 下一篇"],
+    ["Esc", "关闭当前菜单、查找栏、速览栏或抽屉"],
+  ];
+  for (const [keys, desc] of shortcuts) {
+    const row = html(doc, "p");
+    row.append(kbdHint(doc, keys), doc.createTextNode(` ${desc}`));
+    shortcutBox.append(row);
+  }
+  form.append(shortcutBox);
 
   form.append(
     html(

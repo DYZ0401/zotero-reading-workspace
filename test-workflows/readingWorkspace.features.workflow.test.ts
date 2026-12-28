@@ -433,4 +433,111 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
 
     workspace.togglePanel("read");
   });
+
+  it("supports dropdown outside-click/Escape dismissal, hairline translation progress bar, and preserves button labels with SVG icons", async function () {
+    const doc = workspace.shell.ownerDocument as Document;
+    const win = doc.defaultView!;
+
+    // 1. All icon+label buttons preserve exact textContent and carry aria-hidden SVG icons
+    const labeledChecks: ReadonlyArray<[string, string]> = [
+      ["button", "30秒速览"],
+      ["button", "框选提问"],
+      ["button", "符号表"],
+      ["button", "问答"],
+      ["button", "笔记"],
+      ["button", "双语"],
+      ["button", "查找"],
+      ["summary", "目录"],
+      ["summary", "翻译"],
+      ["summary", "更多"],
+    ];
+    for (const [selector, label] of labeledChecks) {
+      const el = [...workspace.shell.querySelectorAll(selector)].find(
+        (n: any) => n.textContent === label,
+      ) as HTMLElement | undefined;
+      assert.isOk(el, `expected ${selector} with exact textContent "${label}"`);
+      const svg = el!.querySelector("svg.rw-icon");
+      assert.isOk(svg, `expected svg.rw-icon inside "${label}"`);
+      assert.equal(svg!.getAttribute("aria-hidden"), "true");
+    }
+
+    // 2. Opening one .rw-menu closes sibling .rw-menu and TOC dropdown
+    const menus = [
+      ...workspace.shell.querySelectorAll("details.rw-menu"),
+    ] as HTMLDetailsElement[];
+    const transMenu = menus.find(
+      (m) => m.querySelector("summary")?.textContent === "翻译",
+    );
+    const moreMenu = menus.find(
+      (m) => m.querySelector("summary")?.textContent === "更多",
+    );
+    const tocMenu = workspace.shell.querySelector(
+      ".rw-article-toolbar details",
+    ) as HTMLDetailsElement | null;
+    assert.isOk(transMenu && moreMenu && tocMenu);
+
+    transMenu!.open = true;
+    transMenu!.dispatchEvent(new win.Event("toggle"));
+    assert.isTrue(transMenu!.open);
+
+    moreMenu!.open = true;
+    moreMenu!.dispatchEvent(new win.Event("toggle"));
+    assert.isFalse(
+      transMenu!.open,
+      "opening sibling 更多 menu should close 翻译",
+    );
+
+    tocMenu!.open = true;
+    tocMenu!.dispatchEvent(new win.Event("toggle"));
+    assert.isFalse(
+      moreMenu!.open,
+      "opening article TOC dropdown should close 更多",
+    );
+
+    // 3. Clicking outside closes open dropdowns
+    workspace.articleView.scroller.dispatchEvent(
+      new win.PointerEvent("pointerdown", { bubbles: true }),
+    );
+    assert.isFalse(
+      tocMenu!.open,
+      "outside pointerdown should close article TOC dropdown",
+    );
+
+    // 4. Pressing Escape closes open .rw-menu and restores summary focus
+    transMenu!.open = true;
+    transMenu!.dispatchEvent(new win.Event("toggle"));
+    const transSummary = transMenu!.querySelector("summary") as HTMLElement;
+    transSummary.focus();
+    transMenu!.dispatchEvent(
+      new win.KeyboardEvent("keydown", {
+        key: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+    assert.isFalse(transMenu!.open, "Escape should close open .rw-menu");
+
+    // 5. Hairline translation progress bar updates and auto-hides cleanly
+    const bar = workspace.translatedHost.querySelector(
+      ".rw-translation-progress",
+    ) as HTMLElement | null;
+    const fill = bar?.querySelector(".rw-progress-fill") as HTMLElement | null;
+    assert.isOk(bar && fill, "expected .rw-translation-progress hairline bar");
+    assert.isTrue(bar!.hidden, "progress bar should be hidden when idle");
+
+    workspace.articleView.setProgress(2, 5);
+    assert.isFalse(bar!.hidden);
+    assert.equal(bar!.getAttribute("aria-valuenow"), "40");
+    assert.equal(fill!.style.width, "40%");
+
+    workspace.articleView.setProgress(5, 5);
+    assert.isTrue(bar!.hidden, "progress bar should auto-hide at 100%");
+    assert.equal(bar!.getAttribute("aria-valuenow"), "0");
+    assert.equal(fill!.style.width, "0%");
+
+    workspace.articleView.setProgress(1, 4);
+    assert.isFalse(bar!.hidden);
+    workspace.articleView.clearProgress();
+    assert.isTrue(bar!.hidden);
+  });
 });

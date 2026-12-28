@@ -1,5 +1,5 @@
 import { captionLabel } from "./documentQuality";
-import { html } from "./dom";
+import { html, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import {
   fetchExternalCitationMeta,
@@ -281,9 +281,13 @@ export class ReferencePreviewController {
 
     const header = html(d, "div", undefined, "rw-ref-popover-head");
     header.append(html(d, "strong", resolved.title));
-    const closeBtn = html(d, "button", "×");
+    const closeBtn = setCloseButtonIcon(
+      html(d, "button"),
+      d,
+      "关闭预览",
+      "关闭预览（Esc）",
+    );
     closeBtn.type = "button";
-    closeBtn.title = "关闭预览";
     closeBtn.addEventListener("click", () => this.hidePopover());
     header.append(closeBtn);
     card.append(header);
@@ -298,6 +302,7 @@ export class ReferencePreviewController {
     const footer = html(d, "div", undefined, "rw-ref-popover-actions");
     const pinBtn = html(d, "button", "固定到画中画");
     pinBtn.type = "button";
+    pinBtn.title = "固定到画中画便于对照";
     pinBtn.addEventListener("click", () => {
       this.pinCard(resolved, capturedImageSrc);
       this.hidePopover();
@@ -581,9 +586,13 @@ export class ReferencePreviewController {
         jump.addEventListener("click", () => this.options.jumpToBlock(block));
         btns.append(jump);
       }
-      const unpin = html(d, "button", "×");
+      const unpin = setCloseButtonIcon(
+        html(d, "button"),
+        d,
+        "取消固定",
+        "取消固定",
+      );
       unpin.type = "button";
-      unpin.title = "取消固定";
       unpin.addEventListener("click", () => {
         this.pinned = this.pinned.filter((p) => p.id !== card.id);
         this.renderPinTray();

@@ -6,7 +6,7 @@ import {
   setDefaultNoteDestination,
   validNoteDestination,
 } from "./host/noteHost";
-import { html, menuDetails } from "./dom";
+import { emptyState, html, menuDetails, setCloseButtonIcon } from "./dom";
 import { exportMarkdown, exportWord } from "./exporting";
 import { isFeatureEnabled } from "./featureFlags";
 import { setNativeNoteMode } from "./noteMarkdown";
@@ -331,12 +331,13 @@ export function renderNotesView(ctx: NotesViewContext): void {
     root.append(editor);
   } else {
     root.append(
-      html(
-        doc,
-        "p",
-        "选择已有笔记，或创建精读、专题笔记。正文会随 Zotero 同步。",
-        "rw-empty",
-      ),
+      emptyState(doc, {
+        icon: "note",
+        title: "尚未选择笔记",
+        description:
+          "选择已有笔记，或创建精读、专题笔记。正文会随 Zotero 同步。",
+        className: "rw-empty",
+      }),
     );
   }
 
@@ -387,7 +388,12 @@ export function renderNotesView(ctx: NotesViewContext): void {
           head.append(
             html(doc, "strong", `按颜色标注汇总 (${annotations.length})`),
           );
-          const closeBtn = ctx.button("×", () => card.remove());
+          const closeBtn = setCloseButtonIcon(
+            ctx.button("", () => card.remove()),
+            doc,
+            "关闭标注汇总",
+            "关闭",
+          );
           head.append(closeBtn);
           card.append(head);
 

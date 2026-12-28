@@ -1,4 +1,4 @@
-import { html } from "./dom";
+import { html, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import {
   clampPopupPosition,
@@ -374,6 +374,7 @@ export function openCommentEditor(
   input.rows = 3;
   input.value = currentComment;
   input.placeholder = "输入对这段原文标注的批注…";
+  input.setAttribute("aria-label", "批注内容");
 
   const actions = html(d, "div", undefined, "rw-comment-actions");
   const status = html(d, "span", undefined, "rw-comment-status");
@@ -469,9 +470,13 @@ export function openSavedAnnotationPopover(
     void ctx.onSelect(ids, text, "locate").catch(ctx.onError);
     menu.remove();
   });
-  const closeBtn = html(d, "button", "×");
+  const closeBtn = setCloseButtonIcon(
+    html(d, "button"),
+    d,
+    "关闭",
+    "关闭（Esc）",
+  );
   closeBtn.type = "button";
-  closeBtn.title = "关闭 (Esc)";
   closeBtn.addEventListener("click", () => ctx.onClearSelection());
   titleActions.append(locateBtn, closeBtn);
   title.append(heading, titleActions);

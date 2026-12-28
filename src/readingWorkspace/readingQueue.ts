@@ -1,5 +1,5 @@
 import { fingerprint } from "./document";
-import { html } from "./dom";
+import { html, setElementIconLabel } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { readJSON, writeJSON } from "./store";
 import type { PaperRef, ProjectState } from "./types";
@@ -153,18 +153,30 @@ export function renderReadingQueueControl(
     void ctx.onStageChange(stageSelect.value as ReadingStage);
   });
 
-  const prevBtn = html(doc, "button", "上一篇") as HTMLButtonElement;
+  const prevBtn = setElementIconLabel(
+    html(doc, "button"),
+    doc,
+    "arrowLeft",
+    "上一篇",
+    12,
+  );
   prevBtn.type = "button";
   prevBtn.disabled = !nav.prev;
-  prevBtn.title = nav.prev ? `切换到上一篇论文` : "已是队列第一篇";
+  prevBtn.title = nav.prev ? "切换到上一篇论文（Alt+[）" : "已是队列第一篇";
   prevBtn.addEventListener("click", () => {
     if (nav.prev) void ctx.onOpenItemKey(nav.prev.itemKey);
   });
 
-  const nextBtn = html(doc, "button", "下一篇") as HTMLButtonElement;
+  const nextBtn = setElementIconLabel(
+    html(doc, "button"),
+    doc,
+    "arrowRight",
+    "下一篇",
+    12,
+  );
   nextBtn.type = "button";
   nextBtn.disabled = !nav.next;
-  nextBtn.title = nav.next ? `切换到下一篇论文` : "已是队列最后一篇";
+  nextBtn.title = nav.next ? "切换到下一篇论文（Alt+]）" : "已是队列最后一篇";
   nextBtn.addEventListener("click", () => {
     if (nav.next) void ctx.onOpenItemKey(nav.next.itemKey);
   });

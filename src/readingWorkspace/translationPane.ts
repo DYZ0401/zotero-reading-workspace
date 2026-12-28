@@ -27,7 +27,15 @@ import {
   unitReadingText,
   isFigureCaption,
 } from "./articleLayout";
-import { html } from "./dom";
+import {
+  closeSiblingMenus,
+  computeTranslationProgress,
+  html,
+  kbdHint,
+  setCloseButtonIcon,
+  setElementIconLabel,
+  svgIcon,
+} from "./dom";
 import {
   bindArticleSelectionEvents,
   captureArticleSelection,
@@ -109,6 +117,8 @@ export class TranslationPane {
   private findBar: HTMLElement;
   private findInput: HTMLInputElement;
   private findCount: HTMLElement;
+  private progressBar: HTMLElement;
+  private progressFill: HTMLElement;
   private searchHits: string[] = [];
   private searchCursor = -1;
   onSaveView?: () => void;
@@ -164,10 +174,39 @@ export class TranslationPane {
     }
 
     this.toolbar = html(d, "div", undefined, "rw-article-toolbar");
-    const toc = html(d, "details");
-    const summary = html(d, "summary", "目录");
+    const toc = html(d, "details") as HTMLDetailsElement;
+    const summary = setElementIconLabel(
+      html(d, "summary"),
+      d,
+      "toc",
+      "目录",
+      13,
+    );
+    summary.title = "展开章节目录";
     this.outline = html(d, "nav");
+    this.outline.setAttribute("aria-label", "章节目录");
     toc.append(summary, this.outline);
+    toc.addEventListener("toggle", () => {
+      if (!toc.open) return;
+      closeSiblingMenus(this.host.closest(".rw-shell") || d, toc);
+    });
+    toc.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && toc.open) {
+        e.preventDefault();
+        e.stopPropagation();
+        toc.open = false;
+        summary.focus();
+      }
+    });
+    const closeTocOutside = (event: Event) => {
+      if (toc.open && !event.composedPath().includes(toc)) {
+        toc.open = false;
+      }
+    };
+    d.addEventListener("pointerdown", closeTocOutside);
+    this.cleanups.push(() =>
+      d.removeEventListener("pointerdown", closeTocOutside),
+    );
 
     const font = html(d, "select");
     font.setAttribute("aria-label", "译文字号");
@@ -197,14 +236,26 @@ export class TranslationPane {
       this.mode = this.modePicker.value as PDFScrollMode;
       this.onSaveView?.();
     });
-    this.interleavedBtn = html(d, "button", "双语");
+    this.interleavedBtn = setElementIconLabel(
+      html(d, "button"),
+      d,
+      "bilingual",
+      "双语",
+      13,
+    );
     this.interleavedBtn.type = "button";
     this.interleavedBtn.title = "切换段落级中英双语对照（零额外翻译开销）";
     this.interleavedBtn.setAttribute("aria-pressed", "false");
     this.interleavedBtn.addEventListener("click", () => {
       this.setInterleaved(!this.interleaved, true);
     });
-    const findBtn = html(d, "button", "查找");
+    const findBtn = setElementIconLabel(
+      html(d, "button"),
+      d,
+      "search",
+      "查找",
+      13,
+    );
     findBtn.type = "button";
     findBtn.title = "在译文与原文中查找（Ctrl/Cmd+Shift+F）";
     findBtn.addEventListener("click", () => this.openSearch());
@@ -223,12 +274,16 @@ export class TranslationPane {
     this.findInput.placeholder = "搜索译文或原文…";
     this.findInput.setAttribute("aria-label", "搜索译文或原文");
     this.findCount = html(d, "span", "0/0", "rw-find-count");
-    const prevBtn = html(d, "button", "↑");
+    const prevBtn = html(d, "button", undefined, "rw-btn-icon");
     prevBtn.type = "button";
+    prevBtn.append(svgIcon(d, "arrowUp", 12));
+    prevBtn.setAttribute("aria-label", "上一个匹配");
     prevBtn.title = "上一个匹配（Shift+Enter）";
     prevBtn.addEventListener("click", () => this.stepSearch(-1));
-    const nextBtn = html(d, "button", "↓");
+    const nextBtn = html(d, "button", undefined, "rw-btn-icon");
     nextBtn.type = "button";
+    nextBtn.append(svgIcon(d, "arrowDown", 12));
+    nextBtn.setAttribute("aria-label", "下一个匹配");
     nextBtn.title = "下一个匹配（Enter）";
     nextBtn.addEventListener("click", () => this.stepSearch(1));
     const locateBtn = html(d, "button", "定位原文");
@@ -237,9 +292,13 @@ export class TranslationPane {
       const id = this.searchHits[this.searchCursor];
       if (id) void this.selected([id], "", "locate").catch(this.fail);
     });
-    const closeFindBtn = html(d, "button", "×");
+    const closeFindBtn = setCloseButtonIcon(
+      html(d, "button"),
+      d,
+      "关闭查找",
+      "关闭查找（Esc）",
+    );
     closeFindBtn.type = "button";
-    closeFindBtn.title = "关闭查找（Esc）";
     closeFindBtn.addEventListener("click", () => this.closeSearch());
     this.findInput.addEventListener("input", () =>
       this.runSearch(this.findInput.value),
@@ -259,16 +318,37 @@ export class TranslationPane {
       prevBtn,
       nextBtn,
       locateBtn,
+      kbdHint(d, "Esc"),
       closeFindBtn,
     );
+
+    this.progressBar = html(d, "div", undefined, "rw-translation-progress");
+    this.progressBar.setAttribute("role", "progressbar");
+    this.progressBar.setAttribute("aria-label", "翻译进度");
+    this.progressBar.setAttribute("aria-valuemin", "0");
+    this.progressBar.setAttribute("aria-valuemax", "100");
+    this.progressBar.setAttribute("aria-valuenow", "0");
+    this.progressBar.hidden = true;
+    this.progressFill = html(d, "div", undefined, "rw-progress-fill");
+    this.progressBar.append(this.progressFill);
 
     this.scroller = html(d, "div", undefined, "rw-article-scroll");
     this.scroller.tabIndex = 0;
     this.scroller.setAttribute("aria-label", "图文译文");
-    this.empty = html(d, "p", "正在准备图文内容…", "rw-article-empty");
+    this.empty = html(
+      d,
+      "p",
+      "正在准备图文内容…",
+      "rw-article-empty rw-empty-state",
+    );
     this.article = html(d, "article", undefined, "rw-translation-document");
     this.scroller.append(this.empty, this.article);
-    host.replaceChildren(this.toolbar, this.findBar, this.scroller);
+    host.replaceChildren(
+      this.toolbar,
+      this.findBar,
+      this.progressBar,
+      this.scroller,
+    );
 
     this.annotations = new TranslationAnnotationController({
       document: d,
@@ -561,6 +641,29 @@ export class TranslationPane {
 
   get syncStats() {
     return { ...this.syncing.stats };
+  }
+
+  /** Update the non-intrusive translation progress hairline; auto-hides when idle or complete. */
+  setProgress(done: number, total: number): void {
+    if (this.disposed) return;
+    if (!Number.isFinite(total) || total <= 0 || done >= total) {
+      this.clearProgress();
+      return;
+    }
+    const pct = computeTranslationProgress(done, total);
+    this.progressBar.hidden = false;
+    this.progressBar.setAttribute("aria-valuenow", String(pct));
+    this.progressBar.title = `翻译进度 ${Math.max(0, done)}/${total}（${pct}%）`;
+    this.progressFill.style.width = `${pct}%`;
+  }
+
+  /** Hide and reset the translation progress hairline bar. */
+  clearProgress(): void {
+    if (this.disposed) return;
+    this.progressBar.hidden = true;
+    this.progressBar.setAttribute("aria-valuenow", "0");
+    this.progressBar.removeAttribute("title");
+    this.progressFill.style.width = "0%";
   }
 
   suspend(value: boolean, replay = true) {

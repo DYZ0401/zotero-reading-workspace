@@ -3,7 +3,7 @@ import {
   formatSampledExcerpts,
   sampleDocumentExcerpts,
 } from "./documentSampling";
-import { html } from "./dom";
+import { html, kbdHint, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { buildSkimTriagePrompt } from "./prompts";
 import { renderSafeMarkdown } from "./render";
@@ -166,6 +166,7 @@ export class SkimTriageController {
   private bar?: HTMLElement;
   private activeFacet: "none" | "method" | "result" | "limit" | "all" = "none";
   private briefMarkdown = "";
+  private barEsc?: () => void;
   onOpenChange?: () => void;
 
   constructor(private readonly opts: SkimTriageControllerOptions) {}
@@ -193,11 +194,18 @@ export class SkimTriageController {
     bar.setAttribute("aria-label", "30秒速览与分面高亮");
     this.bar = bar;
     this.opts.host.prepend(bar);
+    const onEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") this.close();
+    };
+    d.addEventListener("keydown", onEsc, true);
+    this.barEsc = () => d.removeEventListener("keydown", onEsc, true);
     this.render();
     this.onOpenChange?.();
   }
 
   close(): void {
+    this.barEsc?.();
+    this.barEsc = undefined;
     this.activeFacet = "none";
     this.applyFacetClasses();
     this.bar?.remove();
@@ -263,10 +271,15 @@ export class SkimTriageController {
     });
     toggles.append(aiBtn);
 
-    const closeBtn = html(d, "button", "×");
+    const closeBtn = setCloseButtonIcon(
+      html(d, "button"),
+      d,
+      "关闭速览",
+      "关闭速览（Esc）",
+    );
     closeBtn.type = "button";
     closeBtn.addEventListener("click", () => this.close());
-    toggles.append(closeBtn);
+    toggles.append(kbdHint(d, "Esc"), closeBtn);
     head.append(toggles);
     bar.append(head);
 

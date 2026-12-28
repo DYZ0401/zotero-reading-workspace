@@ -1,4 +1,4 @@
-import { html } from "./dom";
+import { emptyState, html, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { readJSON, writeJSON } from "./store";
 
@@ -156,14 +156,19 @@ export class PhrasebankDrawer {
 
     const head = html(d, "div", undefined, "rw-drawer-head");
     head.append(html(d, "strong", `学术句式库 (${this.entries.length})`));
-    const closeBtn = html(d, "button", "×");
+    const closeBtn = setCloseButtonIcon(
+      html(d, "button"),
+      d,
+      "关闭学术句式库",
+      "关闭（Esc）",
+    );
     closeBtn.type = "button";
-    closeBtn.title = "关闭 (Esc)";
     closeBtn.addEventListener("click", () => this.close());
     head.append(closeBtn);
 
     const filterRow = html(d, "div", undefined, "rw-phrasebank-filters");
     const catSelect = html(d, "select") as HTMLSelectElement;
+    catSelect.setAttribute("aria-label", "筛选句式分类");
     const allOpt = html(d, "option", "全部分类");
     allOpt.value = "all";
     catSelect.append(allOpt);
@@ -181,6 +186,7 @@ export class PhrasebankDrawer {
     const search = html(d, "input") as HTMLInputElement;
     search.type = "search";
     search.placeholder = "搜索句式或来源论文…";
+    search.setAttribute("aria-label", "搜索句式或来源论文");
     search.value = this.query;
     search.addEventListener("input", () => {
       this.query = search.value;
@@ -194,12 +200,14 @@ export class PhrasebankDrawer {
       const rows = filterPhrasebank(this.entries, this.category, this.query);
       if (!rows.length) {
         list.append(
-          html(
-            d,
-            "p",
-            "选中论文中的精彩句式，点击“收藏句式”即可按写作功能分类保存。",
-            "rw-empty",
-          ),
+          emptyState(d, {
+            icon: "book",
+            title: "暂无收藏句式",
+            description:
+              "选中论文中的精彩句式，点击“收藏句式”即可按写作功能分类保存。",
+            kbd: "Esc",
+            className: "rw-empty",
+          }),
         );
         return;
       }

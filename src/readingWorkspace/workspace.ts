@@ -7,7 +7,15 @@ import type {
 import type { NativeAnnotationRecord } from "./annotationProjection";
 import { runClaimVerificationUI } from "./claimCheck";
 import { fingerprint, samePaper } from "./document";
-import { html, pickOpenFile, pickSaveFile } from "./dom";
+import {
+  closeSiblingMenus,
+  html,
+  pickOpenFile,
+  pickSaveFile,
+  setCloseButtonIcon,
+  setElementIconLabel,
+  svgIcon,
+} from "./dom";
 import { DraftController } from "./draftController";
 import { renderEvidenceMatrixWidget } from "./evidenceMatrix";
 import {
@@ -317,7 +325,11 @@ export class ReadingWorkspace {
     this.navBackPill = html(doc, "div", undefined, "rw-nav-back-pill");
     this.navBackPill.hidden = true;
     this.navBackBtn = this.button("← 返回", () => this.navigateBack());
-    this.navFwdBtn = this.button("→", () => this.navigateForward());
+    this.navBackBtn.title = "返回上一位置（Alt+←）";
+    this.navFwdBtn = this.button("", () => this.navigateForward());
+    this.navFwdBtn.classList.add("rw-btn-icon");
+    this.navFwdBtn.append(svgIcon(doc, "arrowRight", 12));
+    this.navFwdBtn.setAttribute("aria-label", "前进");
     this.navFwdBtn.title = "前进（Alt+→）";
     this.navBackPill.append(this.navBackBtn, this.navFwdBtn);
     this.translatedPane.append(
@@ -561,10 +573,13 @@ export class ReadingWorkspace {
       () => void this.remember().catch((error) => this.error(error)),
     );
     const closeMenus = (event: Event) => {
+      const path = event.composedPath();
       for (const menu of Array.from(
-        this.shell.querySelectorAll("details.rw-menu[open]"),
+        this.shell.querySelectorAll(
+          "details.rw-menu[open], .rw-article-toolbar details[open]",
+        ),
       ) as HTMLDetailsElement[])
-        if (!event.composedPath().includes(menu)) menu.open = false;
+        if (!path.includes(menu)) menu.open = false;
     };
     doc.addEventListener("pointerdown", closeMenus);
     this.uiCleanups.push(() =>
@@ -639,29 +654,62 @@ export class ReadingWorkspace {
       "翻译",
       this.translationController.buildMenuItems(),
     );
+    const transSummary = translationMenu.querySelector("summary");
+    if (transSummary) {
+      setElementIconLabel(transSummary, doc, "translate", "翻译", 13);
+    }
     const estimate = html(doc, "p", undefined, "rw-translation-estimate");
     translationMenu.querySelector(".rw-menu-items")!.prepend(estimate);
     translationMenu.addEventListener("toggle", () => {
       if (!(translationMenu as HTMLDetailsElement).open) return;
       estimate.textContent = this.translationController.formatPendingEstimate();
     });
-    this.skimBtn = this.button("30秒速览", () => this.skimTriage.toggleBar());
+    this.skimBtn = setElementIconLabel(
+      this.button("30秒速览", () => this.skimTriage.toggleBar()),
+      doc,
+      "skim",
+      "30秒速览",
+      13,
+    );
     this.skimBtn.title = "零全文翻译 30 秒速览分诊与 Zotero 标签";
-    this.captureBtn = this.button("框选提问", () =>
-      this.regionCapture.toggle(),
+    this.captureBtn = setElementIconLabel(
+      this.button("框选提问", () => this.regionCapture.toggle()),
+      doc,
+      "capture",
+      "框选提问",
+      13,
     );
-    this.captureBtn.title = "框选 PDF 任意公式/图表并带图提问或插入笔记";
-    this.symbolBtn = this.button("符号表", () =>
-      this.symbolGlossary.toggleDrawer(),
+    this.captureBtn.title =
+      "框选 PDF 任意公式/图表并带图提问或插入笔记（Alt+C）";
+    this.symbolBtn = setElementIconLabel(
+      this.button("符号表", () => this.symbolGlossary.toggleDrawer()),
+      doc,
+      "symbol",
+      "符号表",
+      13,
     );
-    this.symbolBtn.title = "查看当前论文数学符号定义速查表";
-    this.chatBtn = this.button("问答", () => {
-      if (this.tab === "chat") this.togglePanel("read");
-      else void this.openChat();
-    });
-    this.noteBtn = this.button("笔记", () =>
-      this.togglePanel(this.tab === "note" ? "read" : "note"),
+    this.symbolBtn.title = "查看当前论文数学符号定义速查表（Alt+S）";
+    this.chatBtn = setElementIconLabel(
+      this.button("问答", () => {
+        if (this.tab === "chat") this.togglePanel("read");
+        else void this.openChat();
+      }),
+      doc,
+      "chat",
+      "问答",
+      13,
     );
+    this.chatBtn.title = "打开/收起论文问答侧栏";
+    this.noteBtn = setElementIconLabel(
+      this.button("笔记", () =>
+        this.togglePanel(this.tab === "note" ? "read" : "note"),
+      ),
+      doc,
+      "note",
+      "笔记",
+      13,
+    );
+    this.noteBtn.title = "打开/收起研究笔记侧栏";
     this.queueHost = html(doc, "div", undefined, "rw-queue-host");
     this.toolbarFeatureButtons.set("skimTriage", [this.skimBtn]);
     this.toolbarFeatureButtons.set("regionCaptureAsk", [this.captureBtn]);
@@ -689,6 +737,10 @@ export class ReadingWorkspace {
       ["关闭工作区", () => this.dispose()],
     ]);
     more.querySelector(".rw-menu-items")!.append(this.focusControl);
+    const moreSummary = more.querySelector("summary");
+    if (moreSummary) {
+      setElementIconLabel(moreSummary, doc, "more", "更多", 13);
+    }
 
     const readingGroup = html(doc, "div", undefined, "rw-toolbar-group");
     readingGroup.dataset.group = "reading";
@@ -1026,14 +1078,14 @@ export class ReadingWorkspace {
       );
     details.append(list);
     details.addEventListener("toggle", () => {
-      if (details.open)
-        for (const other of Array.from(
-          this.shell.querySelectorAll("details.rw-menu[open]"),
-        ) as HTMLDetailsElement[])
-          if (other !== details) other.open = false;
+      if (details.open) {
+        closeSiblingMenus(this.shell, details as HTMLDetailsElement);
+      }
     });
     details.addEventListener("keydown", (e) => {
-      if (e.key === "Escape") {
+      if (e.key === "Escape" && details.open) {
+        e.preventDefault();
+        e.stopPropagation();
         details.open = false;
         summary.focus();
       }
@@ -1160,6 +1212,19 @@ export class ReadingWorkspace {
 
   private handleKeyboardShortcut(e: KeyboardEvent): void {
     if (this.closed || e.defaultPrevented) return;
+    if (e.key === "Escape") {
+      const openMenus = Array.from(
+        this.shell.querySelectorAll(
+          "details.rw-menu[open], .rw-article-toolbar details[open]",
+        ),
+      ) as HTMLDetailsElement[];
+      if (openMenus.length) {
+        e.preventDefault();
+        for (const m of openMenus) m.open = false;
+        (openMenus[0].querySelector("summary") as HTMLElement | null)?.focus();
+        return;
+      }
+    }
     if (isEditableKeyboardTarget(e.target)) return;
     const mod = e.ctrlKey || e.metaKey;
     if (
@@ -1399,8 +1464,14 @@ export class ReadingWorkspace {
       this.button("×", () => this.togglePanel("read")),
     );
     const close = this.tabs.querySelector("button");
-    close?.setAttribute("aria-label", "收起侧栏");
-    if (close) close.title = "收起侧栏";
+    if (close) {
+      setCloseButtonIcon(
+        close,
+        this.panel.ownerDocument,
+        "收起侧栏",
+        "收起侧栏",
+      );
+    }
     // Zotero's disconnectedCallback removes the iframe before uninit. Flush
     // and unregister while its browsing context is still alive.
     for (const editor of Array.from(

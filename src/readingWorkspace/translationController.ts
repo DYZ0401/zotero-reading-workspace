@@ -351,32 +351,37 @@ export class TranslationController {
         const engine =
           engineOverride ||
           (refine ? codexRefinementEngine() : configuredArticleEngine());
-        await translateArticle(document, snapshot, engine, {
-          signal,
-          ids,
-          force,
-          glossary: this.ctx.getProject()?.glossary,
-          maxTokens:
-            Number(getSetting("translationTokenLimit", "0")) || undefined,
-          save: async (value) => {
-            await saveArticleTranslation(value);
-          },
-          pickNextBatch: (pendingBatches) =>
-            selectViewportPriorityBatch(
-              pendingBatches,
-              this.ctx.adapter.currentPage,
-            ),
-          progress: (value, changedIds) => {
-            if (this.ctx.isClosed()) return;
-            this.ctx.articleView.update(value, changedIds);
-            const units =
-              document.units?.filter((u) => u.translatable !== false) || [];
-            const done = units.filter(
-              (u) => value.rows[u.blockId]?.status === "complete",
-            ).length;
-            this.ctx.say(`已译 ${done}/${units.length} 句组`);
-          },
-        });
+        try {
+          await translateArticle(document, snapshot, engine, {
+            signal,
+            ids,
+            force,
+            glossary: this.ctx.getProject()?.glossary,
+            maxTokens:
+              Number(getSetting("translationTokenLimit", "0")) || undefined,
+            save: async (value) => {
+              await saveArticleTranslation(value);
+            },
+            pickNextBatch: (pendingBatches) =>
+              selectViewportPriorityBatch(
+                pendingBatches,
+                this.ctx.adapter.currentPage,
+              ),
+            progress: (value, changedIds) => {
+              if (this.ctx.isClosed()) return;
+              this.ctx.articleView.update(value, changedIds);
+              const units =
+                document.units?.filter((u) => u.translatable !== false) || [];
+              const done = units.filter(
+                (u) => value.rows[u.blockId]?.status === "complete",
+              ).length;
+              this.ctx.articleView.setProgress(done, units.length);
+              this.ctx.say(`已译 ${done}/${units.length} 句组`);
+            },
+          });
+        } finally {
+          if (!this.ctx.isClosed()) this.ctx.articleView.clearProgress();
+        }
         await this.ctx.assertSourceUnchanged();
       },
     );

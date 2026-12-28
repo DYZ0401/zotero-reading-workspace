@@ -1,4 +1,4 @@
-import { html } from "./dom";
+import { emptyState, html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { openNote } from "./notes";
 import {
@@ -295,6 +295,8 @@ export function renderProjectView(ctx: ProjectViewContext): void {
   content.append(html(doc, "h3", "项目术语表"));
   const glossary = html(doc, "textarea");
   glossary.value = project.glossary;
+  glossary.setAttribute("aria-label", "项目术语表");
+  glossary.placeholder = "每行一条术语对照，例如：state space = 状态空间";
   content.append(
     glossary,
     ctx.button("保存术语表", async () => {
@@ -331,14 +333,13 @@ export function renderProjectView(ctx: ProjectViewContext): void {
     backlinkList.replaceChildren();
     if (!incoming.length) {
       backlinkList.append(
-        html(
-          doc,
-          "p",
-          index
+        emptyState(doc, {
+          title: index ? "暂无反向引用" : "尚未建立关系索引",
+          description: index
             ? "暂无其他笔记引用或链接到此论文。"
-            : "尚未建立索引，点击下方按钮即可首次扫描并开启增量更新。",
-          "rw-empty",
-        ),
+            : "点击下方按钮即可首次扫描并开启增量更新。",
+          className: "rw-empty",
+        }),
       );
       return;
     }
@@ -401,7 +402,11 @@ export function renderProjectView(ctx: ProjectViewContext): void {
       refContent.replaceChildren();
       if (!rows.length) {
         refContent.append(
-          html(doc, "p", "未能从正文末尾识别出参考文献条目。", "rw-empty"),
+          emptyState(doc, {
+            title: "未识别出参考文献",
+            description: "未能从正文末尾识别出参考文献条目。",
+            className: "rw-empty",
+          }),
         );
         return;
       }

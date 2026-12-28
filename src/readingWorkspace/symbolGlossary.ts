@@ -2,7 +2,7 @@ import katex from "katex";
 import { runIsolatedTask } from "./agentBridge";
 import { fingerprint } from "./document";
 import { formatBlockForPrompt, sampleSymbolBlocks } from "./documentSampling";
-import { html } from "./dom";
+import { emptyState, html, kbdHint, setCloseButtonIcon } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { buildSymbolGlossaryPrompt } from "./prompts";
 import { renderSafeMarkdown } from "./render";
@@ -443,7 +443,9 @@ export class SymbolGlossaryController {
     drawer.replaceChildren();
 
     const head = html(d, "div", undefined, "rw-drawer-head");
-    head.append(html(d, "strong", `公式符号表 (${this.entries.length})`));
+    const headTitle = html(d, "strong", `公式符号表 (${this.entries.length})`);
+    headTitle.append(d.createTextNode(" "), kbdHint(d, "Alt+S"));
+    head.append(headTitle);
     const actions = html(d, "div", undefined, "rw-actions");
     const addBtn = html(d, "button", "+ 新增");
     addBtn.type = "button";
@@ -475,9 +477,13 @@ export class SymbolGlossaryController {
         }
       });
     });
-    const closeBtn = html(d, "button", "×");
+    const closeBtn = setCloseButtonIcon(
+      html(d, "button"),
+      d,
+      "关闭符号表",
+      "关闭（Esc）",
+    );
     closeBtn.type = "button";
-    closeBtn.title = "关闭 (Esc)";
     closeBtn.addEventListener("click", () => this.closeDrawer());
     actions.append(addBtn, enrichBtn, closeBtn);
     head.append(actions);
@@ -485,6 +491,7 @@ export class SymbolGlossaryController {
     const search = html(d, "input") as HTMLInputElement;
     search.type = "search";
     search.placeholder = "搜索符号或含义…";
+    search.setAttribute("aria-label", "搜索符号或含义");
     search.value = query;
     search.addEventListener("input", () =>
       this.renderDrawerList(list, search.value),
@@ -560,14 +567,15 @@ export class SymbolGlossaryController {
       : indexed;
     if (!filtered.length) {
       list.append(
-        html(
-          d,
-          "p",
-          this.entries.length
-            ? "未找到匹配的符号。"
-            : "暂未从局部文本自动识别出符号，点击“AI 补全符号”可深入提取。",
-          "rw-empty",
-        ),
+        emptyState(d, {
+          icon: "symbol",
+          title: this.entries.length ? "未找到匹配的符号" : "暂未识别出符号",
+          description: this.entries.length
+            ? "尝试缩短关键词或清除筛选。"
+            : "点击“AI 补全符号”可从本文公式中自动提取。",
+          kbd: "Esc",
+          className: "rw-empty",
+        }),
       );
       return;
     }
@@ -631,9 +639,13 @@ export class SymbolGlossaryController {
         this.editingIndex = idx;
         this.renderDrawer(query);
       });
-      const delBtn = html(d, "button", "×");
+      const delBtn = setCloseButtonIcon(
+        html(d, "button"),
+        d,
+        "删除该符号",
+        "删除该符号",
+      );
       delBtn.type = "button";
-      delBtn.title = "删除该符号";
       delBtn.addEventListener("click", () => {
         this.entries = this.entries.filter((_, i) => i !== idx);
         if (this.doc) void saveSymbolGlossary(this.doc.paper, this.entries);
