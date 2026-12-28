@@ -1,12 +1,8 @@
-import { READING_DRAFT_OUTPUT_RULES } from "./prompts";
-
 /** Presentation rules for newly generated reading notes, never for existing user content. */
 export interface ReadingDraftText {
   markdown: string;
   report: string;
 }
-
-export const READING_DRAFT_INSTRUCTIONS = READING_DRAFT_OUTPUT_RULES;
 
 function reportHeading(value: string): boolean {
   const label = value

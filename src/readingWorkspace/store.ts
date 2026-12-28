@@ -22,12 +22,7 @@ import {
   parsePdfWithMineru,
   publishMineruParsedResult,
 } from "../services/mineru/mineruParser";
-import type {
-  PaperRef,
-  ReadingDocument,
-  TranslationSnapshot,
-  ProjectState,
-} from "./types";
+import type { PaperRef, ReadingDocument, ProjectState } from "./types";
 
 const queues = new Map<string, Promise<void>>();
 export function workspaceDir(): string {
@@ -80,9 +75,6 @@ export async function resolvePaper(attachment: Zotero.Item): Promise<PaperRef> {
     attachmentKey: attachment.key,
     pdfSha256: await hashMineruBytes(bytes),
   };
-}
-export function translationName(paper: PaperRef): string {
-  return `translation-${fingerprint(paperIdentity(paper))}.json`;
 }
 export async function assertCurrentPaper(
   attachment: Zotero.Item,
@@ -151,16 +143,6 @@ export async function loadDocument(
     );
   }
   return document;
-}
-export async function loadTranslation(
-  document: ReadingDocument,
-): Promise<TranslationSnapshot | undefined> {
-  return readJSON<TranslationSnapshot>(translationName(document.paper));
-}
-export async function saveTranslation(
-  snapshot: TranslationSnapshot,
-): Promise<void> {
-  await writeJSON(translationName(snapshot.paper), snapshot);
 }
 export async function loadProjects(
   libraryURI: string,

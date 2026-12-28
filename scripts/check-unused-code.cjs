@@ -22,6 +22,7 @@ const ROOT = path.resolve(__dirname, "..");
 const SOURCE_DIRS = [
   "src",
   "test",
+  "test-node",
   "test-workflows",
   "test-behavior",
   "test-isolated",

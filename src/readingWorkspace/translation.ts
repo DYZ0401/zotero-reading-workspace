@@ -2,7 +2,6 @@ import { markdownMathSpans, markdownCodeSpans } from "./mathSyntax";
 import { samePaper } from "./document";
 import type {
   ReadingDocument,
-  SourceBlock,
   TranslatedBlock,
   TranslationProvider,
   TranslationSnapshot,
@@ -146,11 +145,4 @@ export async function translateDocument(
     options.onProgress?.(done, doc.blocks.length);
   }
   return snapshot();
-}
-
-export function translationFor(
-  block: SourceBlock,
-  snapshot?: TranslationSnapshot,
-): TranslatedBlock | undefined {
-  return snapshot?.blocks.find((b) => b.sourceBlockIds.includes(block.blockId));
 }

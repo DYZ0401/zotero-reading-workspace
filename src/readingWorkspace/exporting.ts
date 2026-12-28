@@ -8,7 +8,6 @@ import {
 } from "../utils/geckoFs";
 import { joinLocalPath } from "../utils/localPath";
 import { loadGeckoSubprocess } from "../utils/geckoSubprocess";
-import { hashMineruBytes } from "../services/mineru/mineruCheckpoint";
 import { fingerprint } from "./document";
 import { workspaceDir, writeJSON } from "./store";
 import { getSetting } from "./providers";
@@ -269,11 +268,4 @@ export async function exportMarkdown(note: Zotero.Item): Promise<string> {
   );
   await writeFileBytes(path, new TextEncoder().encode(text));
   return path;
-}
-export async function verifyExportFile(
-  path: string,
-  expected: string,
-): Promise<boolean> {
-  const bytes = await readFileBytes(path);
-  return Boolean(bytes && (await hashMineruBytes(bytes)) === expected);
 }

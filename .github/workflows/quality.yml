@@ -94,6 +94,32 @@ jobs:
       - name: Run sync tests
         run: npm run test:sync
 
+  reading-tests:
+    name: Reading workspace tests
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "24"
+          cache: npm
+      - name: Setup Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install dependencies
+        run: npm ci
+      - name: Install Python test dependencies
+        run: python3 -m pip install --no-cache-dir pillow
+      - name: Run reading workspace Node tests
+        run: npm run test:reading
+      - name: Setup Pandoc runtime and run Word export tests
+        run: |
+          python3 scripts/setup-reading-runtime.py
+          python3 test-node/test_word_export.py
+
   full-test:
     # Kept under its old name so branch rules that require it still match.
     # It used to run every test a second time; now it only checks that every
@@ -105,6 +131,7 @@ jobs:
       - typecheck
       - build
       - sync
+      - reading-tests
     runs-on: ubuntu-latest
     steps:
       - name: Check every job passed

@@ -134,9 +134,6 @@ function isBoundary(text: string, i: number): number {
   return end;
 }
 
-/** Inline math spans `$...$` (not `$$`), as written in MinerU text. */
-export const INLINE_MATH = /\$(?!\$)((?:\\\$|[^$])+?)\$/g;
-
 export function splitSentences(source: string, minLength = 6): SentenceRange[] {
   // Punctuation inside inline formulas never ends a sentence: blank it out (same length, so
   // offsets stay valid) before looking for boundaries.
