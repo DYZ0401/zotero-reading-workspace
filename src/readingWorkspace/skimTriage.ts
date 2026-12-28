@@ -195,10 +195,19 @@ export class SkimTriageController {
     this.bar = bar;
     this.opts.host.prepend(bar);
     const onEsc = (e: KeyboardEvent) => {
-      if (e.key === "Escape") this.close();
+      if (e.key !== "Escape" || e.defaultPrevented || !this.bar) return;
+      if (
+        d.querySelector(
+          "details.rw-menu[open], .rw-article-toolbar details[open], .rw-drawer, .rw-find-bar:not([hidden]), .rw-comment-popover, .rw-ref-popover, .rw-annotation-click-menu, .rw-selection-menu",
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      this.close();
     };
-    d.addEventListener("keydown", onEsc, true);
-    this.barEsc = () => d.removeEventListener("keydown", onEsc, true);
+    d.addEventListener("keydown", onEsc);
+    this.barEsc = () => d.removeEventListener("keydown", onEsc);
     this.render();
     this.onOpenChange?.();
   }
