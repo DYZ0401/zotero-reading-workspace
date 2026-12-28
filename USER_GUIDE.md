@@ -1,6 +1,6 @@
 # Zotero 论文阅读与研究笔记工作区 · 完整使用说明书
 
-> 适用版本：`3.9.25-reading.2`（Zotero 10+ / Zotero 11，支持 Ubuntu / macOS / Windows）
+> 适用版本：`3.9.25-reading.3`（Zotero 10+ / Zotero 11，支持 Ubuntu / macOS / Windows）
 
 ---
 
@@ -43,7 +43,7 @@
 python3 scripts/install-reading-workspace.py \
   --profile ~/.zotero/zotero/<your-profile>.default \
   --data ~/Zotero \
-  --xpi releases/zotero-reading-workspace-3.9.25-reading.2.xpi \
+  --xpi releases/zotero-reading-workspace-3.9.25-reading.3.xpi \
   --pandoc ~/.zotero/zotero/<your-profile>.default/reading-workspace/runtime/pandoc
 ```
 

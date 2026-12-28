@@ -70,14 +70,140 @@ function mount(reader: any, attachment?: Zotero.Item): ReadingWorkspace {
   if (btn?.isConnected) btn.hidden = true;
   return workspace;
 }
+function ensureReaderIframeStyle(doc: Document): void {
+  if (doc.getElementById("rw-reader-iframe-style")) return;
+  const style = html(doc, "style");
+  style.id = "rw-reader-iframe-style";
+  style.textContent = `
+button.toolbar-button.rw-reader-toolbar-btn {
+  width: auto !important;
+  min-width: max-content !important;
+  max-width: none !important;
+  height: 24px !important;
+  box-sizing: border-box !important;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  padding: 0 9px !important;
+  margin: 0 4px;
+  font: 500 12px/1 system-ui, -apple-system, sans-serif;
+  white-space: nowrap;
+  border: 1px solid var(--fill-quinary, #c4ccd1);
+  border-radius: 5px;
+  background: var(--material-button, var(--material-background, transparent));
+  color: var(--fill-primary, inherit);
+  cursor: pointer;
+  flex-shrink: 0;
+  position: relative;
+  z-index: 2;
+  -moz-window-dragging: no-drag;
+}
+button.toolbar-button.rw-reader-toolbar-btn[hidden] {
+  display: none !important;
+}
+button.toolbar-button.rw-reader-toolbar-btn:hover {
+  background: var(--fill-quinary, #e5e7eb);
+  border-color: var(--fill-quarternary, #9ca3af);
+}
+button.toolbar-button.rw-reader-toolbar-btn:active {
+  background: var(--fill-quarternary, #d1d5db);
+}
+button.toolbar-button.rw-reader-toolbar-btn:focus-visible {
+  outline: 2px solid var(--accent-blue, #2563eb);
+  outline-offset: 1px;
+}
+button.toolbar-button.rw-reader-toolbar-btn svg {
+  flex: none;
+  display: block;
+}
+[data-rw-reader-selection-actions="true"] {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 4px;
+  width: 100%;
+  box-sizing: border-box;
+}
+[data-rw-reader-selection-actions="true"] button,
+[data-rw-reader-selection-actions="true"] summary {
+  box-sizing: border-box;
+  font: 11.5px/1.3 system-ui, -apple-system, sans-serif;
+  padding: 3px 6px;
+  border: 1px solid var(--fill-quinary, #c4ccd1);
+  border-radius: 4px;
+  background: var(--material-button, var(--material-background, transparent));
+  color: var(--fill-primary, inherit);
+  white-space: nowrap;
+  cursor: pointer;
+  flex: 0 0 auto;
+  user-select: none;
+}
+[data-rw-reader-selection-actions="true"] button:hover,
+[data-rw-reader-selection-actions="true"] summary:hover {
+  background: var(--fill-quinary, #e5e7eb);
+}
+[data-rw-reader-selection-actions="true"] details {
+  position: relative;
+}
+[data-rw-reader-selection-actions="true"] .rw-reader-excerpt-choices {
+  position: absolute;
+  top: calc(100% + 2px);
+  left: 0;
+  z-index: 10000;
+  min-width: 96px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  padding: 4px;
+  border: 1px solid var(--color-panedivider, #c4ccd1);
+  border-radius: 5px;
+  background: var(--material-background, #fff);
+  color: var(--fill-primary, inherit);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.18);
+}
+[data-rw-reader-selection-actions="true"] details[open] > .rw-reader-excerpt-choices {
+  display: flex;
+}
+`;
+  (doc.head || doc.documentElement).append(style);
+}
 function toolbar(event: any): void {
   if (event.reader.__readingWorkspaceTranslation) return;
-  const button = html(event.doc, "button", "工作区");
+  ensureReaderIframeStyle(event.doc);
+  const button = html(event.doc, "button");
   button.type = "button";
   button.className = "toolbar-button rw-reader-toolbar-btn";
   button.title = "论文阅读与研究笔记工作区";
+  const icon = event.doc.createElementNS(
+    "http://www.w3.org/2000/svg",
+    "svg",
+  ) as SVGElement;
+  icon.setAttribute("viewBox", "0 0 16 16");
+  icon.setAttribute("width", "13");
+  icon.setAttribute("height", "13");
+  icon.setAttribute("fill", "none");
+  icon.setAttribute("stroke", "currentColor");
+  icon.setAttribute("stroke-width", "1.4");
+  icon.setAttribute("aria-hidden", "true");
+  const rect = event.doc.createElementNS("http://www.w3.org/2000/svg", "rect");
+  rect.setAttribute("x", "1.5");
+  rect.setAttribute("y", "2.5");
+  rect.setAttribute("width", "13");
+  rect.setAttribute("height", "11");
+  rect.setAttribute("rx", "2");
+  const divider = event.doc.createElementNS(
+    "http://www.w3.org/2000/svg",
+    "line",
+  );
+  divider.setAttribute("x1", "8");
+  divider.setAttribute("y1", "2.5");
+  divider.setAttribute("x2", "8");
+  divider.setAttribute("y2", "13.5");
+  icon.append(rect, divider);
+  button.append(icon, html(event.doc, "span", "工作区"));
   button.style.cssText =
-    "font:12px/1 system-ui;white-space:nowrap;padding:3px 7px;border:1px solid #a7b6b1;border-radius:4px;background:var(--material-toolbar,var(--material-background,#fff));color:inherit;margin:0 4px;flex-shrink:0;position:relative;z-index:2;";
+    "width:auto;min-width:max-content;max-width:none;height:24px;box-sizing:border-box;padding:0 9px;margin:0 4px;white-space:nowrap;flex-shrink:0;";
   button.hidden = workspaces.has(event.reader);
   toolbarButtons.set(event.reader, button);
   button.addEventListener("click", () => {
@@ -110,28 +236,26 @@ function selection(event: any): boolean {
   void opened
     .acceptSelection(annotation, "select")
     .catch((error) => Zotero.logError(error));
+  ensureReaderIframeStyle(event.doc);
   const row = html(event.doc, "div");
   row.dataset.rwReaderSelectionActions = "true";
   row.setAttribute("role", "toolbar");
   row.setAttribute("aria-label", "论文选文操作");
-  row.style.cssText =
-    "display:flex;align-items:center;gap:4px;white-space:nowrap;flex-wrap:nowrap";
   row.addEventListener("pointerdown", (event) => event.stopPropagation());
   for (const [label, action] of selectionActions(false)) {
     if (action === "note") {
       const details = html(event.doc, "details"),
         summary = html(event.doc, "summary", "摘录"),
-        choices = html(event.doc, "div");
+        choices = html(
+          event.doc,
+          "div",
+          undefined,
+          "rw-reader-excerpt-choices",
+        );
       summary.title = "加入当前笔记";
-      summary.style.cssText =
-        "cursor:pointer;padding:4px 7px;white-space:nowrap";
-      details.style.position = "relative";
       choices.hidden = true;
-      choices.style.cssText =
-        "position:absolute;top:100%;left:0;z-index:10000;min-width:100px;display:none;flex-direction:column;padding:4px;border:1px solid var(--color-panedivider,#c4ccd1);border-radius:5px;background:var(--material-background,#fff);color:inherit";
       details.addEventListener("toggle", () => {
         choices.hidden = !details.open;
-        choices.style.display = details.open ? "flex" : "none";
       });
       for (const [text, kind] of [
         ["仅原文", "note"],
@@ -166,7 +290,6 @@ function selection(event: any): boolean {
         Zotero.logError(error as Error);
       }
     });
-    button.style.cssText = "padding:4px 7px;white-space:nowrap;flex:0 0 auto";
     row.append(button);
   }
   // The managed tracker reuses this row for its existing dismissal cleanup.
@@ -263,6 +386,13 @@ export function registerReadingWorkspaceWindow(win: Window): void {
 export function disposeReadingWorkspace(): void {
   for (const workspace of [...workspaces.values()]) workspace.dispose();
   workspaces.clear();
+  const seenDocs = new Set<Document>();
+  for (const btn of toolbarButtons.values()) {
+    if (btn?.ownerDocument) seenDocs.add(btn.ownerDocument);
+  }
+  for (const doc of seenDocs) {
+    doc.getElementById("rw-reader-iframe-style")?.remove();
+  }
   toolbarButtons.clear();
   for (const dispose of windows.values()) dispose();
   windows.clear();

@@ -2,6 +2,12 @@
 
 本项目基于 `yilewang/llm-for-zotero@6a124469`（`v3.9.25`）定制演进，按阶段归档主要版本变更。
 
+## 3.9.25-reading.3
+
+- **修复原生 PDF 阅读器工具栏「工作区」按钮溢出与选文浮层换行**（`src/readingWorkspace/index.ts`）：注入幂等样式 `#rw-reader-iframe-style`（卸载时自动清理）覆盖 Zotero 内置 `.toolbar-button { width: 28px; height: 28px }` 限制，为「工作区」按钮补齐 `width: auto`、分栏图标、`[hidden]` 保护与 `:hover`/`:active`/`:focus-visible` 交互态；原生选文浮层改用 `flex-wrap: wrap` 与统一按钮/下拉菜单样式，修复在 `198px` `.selection-popup` 内的水平溢出。
+- **全面修复 `workspace.css` 布局、控件缺失样式与暗色模式对比度**：将 `--rw-bg` / `--rw-ink` / `--rw-line` / `--rw-accent` 提升至 `.rw-shell`（恢复顶栏底分隔线）；修复 `.rw-panel input` 误拉伸复选框（排除 `checkbox`/`radio`）；将底栏边距与顶边框严格收敛至 `.rw-panel > .rw-actions`（并隐藏空底栏）；补齐 `.rw-format-toolbar`、`.rw-article-toolbar`、`.rw-find-bar`、`.rw-menu`、`.rw-table-wrap`、`.rw-project-bar`、`.rw-drawer select`、`.rw-phrasebank-filters`、`.rw-comment-*`、`.rw-ref-popover-actions`、`.rw-claim-passage*` 等样式与禁用/悬停态；合并并修正文末 `@media (prefers-color-scheme: dark)` 级联顺序，修复暗色悬停闪烁与错误提示低对比度。
+- **新增真实 Zotero UI 几何回归验证**：在 `readingWorkspace.features.workflow.test.ts` 中断言「工作区」按钮真实尺寸/不溢出/挂载后隐藏、顶栏分隔线、排版栏间距、`双语` 按钮边框内边距、设置复选框未拉伸、行内 `.rw-actions` 无边框泄漏与空底栏隐藏。全部静态门禁、181/181 Node 单测、7/7 Python Word 导出单测与 4 套隔离 Zotero 11.0 原生工作流（55/55：`annotation`、`features`、`interaction`、`workflow`）通过；安装包 `releases/zotero-reading-workspace-3.9.25-reading.3.xpi`（`4,893,352` 字节，198 文件，SHA-256 `9b6ac883f9ca92ff8a51224e4b2f659c14524c337252329a170cf1931bf2b6c1`）。
+
 ## 3.9.25-reading.2
 
 - **翻译性能、可靠性与质量增强**：`readingTranslation.ts` 改为批次级 `publish(changedIds)` 增量渲染与紧凑 JSON 缓存（`store.ts` `compact: true`）；支持无 API Key 本机回环引擎（Ollama / vLLM / LM Studio）；新增 HTTP `429/502/503` 退避重试（遵循 `Retry-After`）与截断/解析失败自动二分重试；优化大写普通词/缩写保护（`COMMON_UPPERCASE_WORDS`、长纯字母排除、`count >= 1` 恢复）与动态 `pickNextBatch`。`articleLayout.ts` / `translationPane.ts` 引入 `Map` 索引与局部 DOM 增量更新，并补齐段落级英中对照（`.rw-interleaved-source` 持久化）、译文内搜索条（`.rw-find-bar`）与可选 `pdf2zh` 术语表透传。

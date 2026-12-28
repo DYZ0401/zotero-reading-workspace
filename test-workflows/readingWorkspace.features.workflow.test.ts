@@ -321,4 +321,116 @@ describe("workflow: reading workspace 16 feature flags and research panels", fun
     for (const a of pdf.getAnnotations()) await Zotero.Items.erase(a.id);
     workspace.clearSelection();
   });
+
+  it("renders reader toolbar button and workspace UI controls without clipping or layout regressions", async function () {
+    const readerDoc = workspace.adapter.host.contentDocument as Document;
+    assert.isOk(readerDoc, "expected native reader iframe document");
+    const readerBtn = readerDoc.querySelector(
+      "button.rw-reader-toolbar-btn",
+    ) as HTMLButtonElement | null;
+    assert.isOk(
+      readerBtn,
+      "expected 工作区 button inside native reader toolbar",
+    );
+    assert.equal(readerBtn!.textContent, "工作区");
+    const readerWin = readerDoc.defaultView!;
+    assert.equal(
+      readerWin.getComputedStyle(readerBtn!)!.display,
+      "none",
+      "reader toolbar button should stay hidden while workspace is mounted",
+    );
+
+    // Temporarily reveal button to verify real rendered box geometry against Zotero CSS.
+    const prevHidden = readerBtn!.hidden;
+    try {
+      readerBtn!.hidden = false;
+      const rect = readerBtn!.getBoundingClientRect();
+      assert.isAbove(
+        rect.width,
+        42,
+        `expected 工作区 button width > 42px (got ${rect.width}px)`,
+      );
+      assert.isAtLeast(rect.height, 20);
+      assert.isAtMost(rect.height, 30);
+      assert.isAtMost(
+        readerBtn!.scrollWidth,
+        readerBtn!.clientWidth + 1,
+        "工作区 button text should not overflow its border box",
+      );
+    } finally {
+      readerBtn!.hidden = prevHidden;
+    }
+
+    const doc = workspace.shell.ownerDocument as Document;
+    const win = doc.defaultView!;
+    const header = workspace.shell.querySelector(
+      ".rw-shell > .rw-header",
+    ) as HTMLElement | null;
+    assert.isOk(header);
+    assert.notEqual(
+      win.getComputedStyle(header!)!.borderBottomWidth,
+      "0px",
+      "workspace header should render bottom divider border",
+    );
+
+    const formatBar = workspace.shell.querySelector(
+      ".rw-format-toolbar",
+    ) as HTMLElement | null;
+    assert.isOk(formatBar);
+    const fmtStyle = win.getComputedStyle(formatBar!)!;
+    assert.isTrue(
+      fmtStyle.columnGap !== "0px" || fmtStyle.gap !== "0px",
+      "format toolbar selects should have spacing gap",
+    );
+
+    const bilingualBtn = [
+      ...workspace.shell.querySelectorAll(".rw-article-toolbar button"),
+    ].find((b: any) => b.textContent === "双语") as
+      | HTMLButtonElement
+      | undefined;
+    assert.isOk(bilingualBtn, "expected 双语 toggle button in article toolbar");
+    const biStyle = win.getComputedStyle(bilingualBtn!)!;
+    assert.notEqual(biStyle.borderTopWidth, "0px");
+    assert.notEqual(biStyle.paddingLeft, "0px");
+
+    const settingsBtn = [...workspace.shell.querySelectorAll("button")].find(
+      (b: any) => b.textContent === "设置",
+    ) as HTMLButtonElement | undefined;
+    assert.isOk(settingsBtn);
+    settingsBtn!.click();
+
+    const checkbox = workspace.panel.querySelector(
+      '.rw-feature-toggle input[type="checkbox"]',
+    ) as HTMLInputElement | null;
+    assert.isOk(checkbox, "expected feature toggle checkbox in settings");
+    const cbRect = checkbox!.getBoundingClientRect();
+    assert.isAbove(cbRect.width, 0);
+    assert.isAtMost(
+      cbRect.width,
+      24,
+      `checkbox should not stretch full width (got ${cbRect.width}px)`,
+    );
+
+    const inlineActions = workspace.panel.querySelector(
+      ".rw-feature-flags .rw-actions",
+    ) as HTMLElement | null;
+    assert.isOk(inlineActions);
+    assert.equal(
+      win.getComputedStyle(inlineActions!)!.borderTopWidth,
+      "0px",
+      "inline .rw-actions must not inherit footer top border",
+    );
+
+    const footer = workspace.panel.querySelector(
+      ":scope > .rw-actions",
+    ) as HTMLElement | null;
+    assert.isOk(footer);
+    assert.equal(
+      win.getComputedStyle(footer!)!.display,
+      "none",
+      "empty panel footer should be hidden",
+    );
+
+    workspace.togglePanel("read");
+  });
 });
