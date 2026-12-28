@@ -51,6 +51,7 @@ export function registerReadingWorkspacePreferencePanel(win: Window): void {
 
   let disposed = false;
   const checkboxes = new Map<ReadingFeatureKey, HTMLInputElement>();
+  const textInputs = new Map<string, HTMLInputElement>();
   let statusNode: HTMLElement | null = null;
   let agentSelect: HTMLSelectElement | null = null;
 
@@ -67,11 +68,15 @@ export function registerReadingWorkspacePreferencePanel(win: Window): void {
       input.checked = Boolean(flags[key]);
     }
     if (agentSelect) agentSelect.value = getReadingAgentSystem();
+    for (const [subkey, input] of textInputs) {
+      input.value = readRwPref(subkey);
+    }
   };
 
   const render = () => {
     root.replaceChildren();
     checkboxes.clear();
+    textInputs.clear();
 
     const header = h(
       doc,
@@ -276,6 +281,38 @@ export function registerReadingWorkspacePreferencePanel(win: Window): void {
     agentRow.append(agentSelect);
     runtimeBox.append(agentRow);
 
+    const appendPrefFields = (
+      container: HTMLElement,
+      fields: Array<[string, string, string]>,
+    ) => {
+      for (const [subkey, label, placeholder] of fields) {
+        const r = h(
+          doc,
+          "div",
+          undefined,
+          "display:flex;align-items:center;gap:10px",
+        );
+        r.append(h(doc, "span", label, "font-size:12px;min-width:130px"));
+        const inp = h(
+          doc,
+          "input",
+          undefined,
+          "flex:1;padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid var(--fill-quinary,#c8ccd2)",
+        );
+        inp.type = "text";
+        inp.dataset.rwPrefKey = subkey;
+        inp.placeholder = placeholder;
+        inp.value = readRwPref(subkey);
+        inp.addEventListener("change", () => {
+          writeRwPref(subkey, inp.value.trim());
+          setStatus(`已保存 ${label}。`);
+        });
+        textInputs.set(subkey, inp);
+        r.append(inp);
+        container.append(r);
+      }
+    };
+
     const pathFields: Array<[string, string, string]> = [
       ["agentProjectRoot", "Agent 项目目录", "例如 /home/user/Research"],
       ["pandocPath", "Pandoc 路径", "用于导出带公式 Word"],
@@ -285,33 +322,35 @@ export function registerReadingWorkspacePreferencePanel(win: Window): void {
         "PDF 导出浏览器路径（可选）",
         "留空自动探测 Chrome/Chromium/Edge",
       ],
-      ["skillsRoot", "Skills 目录", "例如 ~/.agents/skills"],
     ];
-    for (const [subkey, label, placeholder] of pathFields) {
-      const r = h(
+    appendPrefFields(runtimeBox, pathFields);
+    root.append(runtimeBox);
+
+    const promptBox = h(
+      doc,
+      "div",
+      undefined,
+      "display:flex;flex-direction:column;gap:8px;padding:10px 12px;border:1px solid var(--fill-quinary,#d4d8dd);border-radius:8px",
+    );
+    promptBox.append(
+      h(
         doc,
         "div",
-        undefined,
-        "display:flex;align-items:center;gap:10px",
-      );
-      r.append(h(doc, "span", label, "font-size:12px;min-width:130px"));
-      const inp = h(
-        doc,
-        "input",
-        undefined,
-        "flex:1;padding:4px 8px;font-size:12px;border-radius:6px;border:1px solid var(--fill-quinary,#c8ccd2)",
-      );
-      inp.type = "text";
-      inp.placeholder = placeholder;
-      inp.value = readRwPref(subkey);
-      inp.addEventListener("change", () => {
-        writeRwPref(subkey, inp.value.trim());
-        setStatus(`已保存 ${label}。`);
-      });
-      r.append(inp);
-      runtimeBox.append(r);
-    }
-    root.append(runtimeBox);
+        "提示词与精读模板定制（可选，留空沿用内置中文默认）",
+        "font-size:12px;font-weight:700;color:var(--fill-secondary,#555)",
+      ),
+    );
+    const promptFields: Array<[string, string, string]> = [
+      ["selectionAskPrompt", "默认选文提问模板", "留空使用内置中文默认"],
+      [
+        "draftCustomSections",
+        "自定义精读栏目",
+        "顿号/逗号分隔，留空沿用标准 11 栏或模板",
+      ],
+      ["draftExtraPrompt", "精读草稿附加要求", "留空仅用内置标准规范"],
+    ];
+    appendPrefFields(promptBox, promptFields);
+    root.append(promptBox);
   };
 
   const unsubscribe = subscribeFeatureFlags(() => syncFromPrefs());

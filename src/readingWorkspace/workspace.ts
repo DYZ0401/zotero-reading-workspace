@@ -24,6 +24,7 @@ import {
   type NativeAnnotationRecord,
 } from "./annotationProjection";
 import { exportArticlePDF, exportLayoutPDF } from "./articleExport";
+import { fileTitle } from "./exporting";
 import { LayoutPDFPane } from "./layoutPdfPane";
 import { FigureTranslation } from "./figureTranslation";
 import { loadReadingDocument, selectedUnits } from "./structuredDocument";
@@ -34,7 +35,10 @@ import {
   configuredArticleEngine,
   articleEngineLabel,
   estimateTokens,
+  exportBilingualSidecar,
+  importBilingualSidecar,
   type ArticleTranslation,
+  type BilingualSidecar,
 } from "./readingTranslation";
 import { codexRefinementEngine } from "./refinement";
 import { WorkspaceLayout } from "./layout";
@@ -113,6 +117,79 @@ import type {
 import type { PaperContextRef } from "../shared/types";
 
 export { html } from "./dom";
+
+type ZoteroFilePickerLike = {
+  init?: (parent: unknown, title: string, mode: number) => void;
+  appendFilter?: (title: string, filter: string) => void;
+  show?: () => number | Promise<number>;
+  open?: (callback: (result: number) => void) => void;
+  defaultString?: string;
+  defaultExtension?: string;
+  file?: string | { path?: string };
+  modeOpen?: number;
+  modeSave?: number;
+  returnOK?: number;
+  returnReplace?: number;
+};
+
+function createZoteroFilePicker(
+  win: Window | null,
+): ZoteroFilePickerLike | null {
+  const fromGlobal = (
+    Zotero as unknown as { FilePicker?: new () => ZoteroFilePickerLike }
+  ).FilePicker;
+  const fromWin = (
+    win as unknown as {
+      Zotero?: { FilePicker?: new () => ZoteroFilePickerLike };
+    }
+  )?.Zotero?.FilePicker;
+  let Ctor = fromGlobal || fromWin;
+  if (typeof Ctor !== "function") {
+    try {
+      const mod = (
+        globalThis as unknown as {
+          ChromeUtils?: { importESModule?: (url: string) => unknown };
+        }
+      ).ChromeUtils?.importESModule?.(
+        "chrome://zotero/content/modules/filePicker.mjs",
+      ) as { FilePicker?: new () => ZoteroFilePickerLike } | undefined;
+      if (typeof mod?.FilePicker === "function") Ctor = mod.FilePicker;
+    } catch {
+      /* FilePicker unavailable */
+    }
+  }
+  return typeof Ctor === "function" ? new Ctor() : null;
+}
+
+async function showZoteroFilePicker(
+  picker: ZoteroFilePickerLike,
+): Promise<number> {
+  if (typeof picker.show === "function") {
+    return Number(await picker.show());
+  }
+  if (typeof picker.open === "function") {
+    return await new Promise<number>((resolve) => picker.open!(resolve));
+  }
+  return -1;
+}
+
+function pickerFilePath(file: string | { path?: string } | undefined): string {
+  if (typeof file === "string") return file;
+  return typeof file?.path === "string" ? file.path : "";
+}
+
+function sanitizeSidecarEngine(engine: string): string {
+  const raw = String(engine || "").trim();
+  if (!raw) return "";
+  const pipe = raw.indexOf("|");
+  if (pipe >= 0) {
+    const head = raw.slice(0, pipe).trim();
+    const tail = raw.slice(pipe + 1).trim();
+    if (/^https?:\/\//i.test(head)) return tail || "ai";
+  }
+  if (/^https?:\/\//i.test(raw)) return "ai";
+  return raw;
+}
 
 export class ReadingWorkspace {
   readonly adapter: ReaderAdapter;
@@ -287,6 +364,8 @@ export class ReadingWorkspace {
             : this.say("请先选取需要重译的句组。"),
       ],
       ["导出译文 PDF", () => this.exportTranslatedArticle()],
+      ["导出双语译文 JSON", () => this.exportBilingualSidecarJSON()],
+      ["导入双语译文 JSON", () => this.importBilingualSidecarJSON()],
       ["翻译设置", () => this.togglePanel("settings")],
     ]);
     const estimate = html(doc, "p", undefined, "rw-translation-estimate");
@@ -324,15 +403,6 @@ export class ReadingWorkspace {
     this.toolbarFeatureButtons.set("symbolGlossary", [this.symbolBtn]);
     this.toolbarFeatureButtons.set("readingQueue", [this.queueHost]);
 
-    toolbar.append(
-      translationMenu,
-      this.skimBtn,
-      this.captureBtn,
-      this.symbolBtn,
-      this.chatBtn,
-      this.noteBtn,
-      this.queueHost,
-    );
     const more = this.menu("更多", [
       ["适应页宽", () => this.adapter.fitWidth()],
       ["适应正文宽度", () => this.adapter.fitContentWidth()],
@@ -354,7 +424,23 @@ export class ReadingWorkspace {
       ["关闭工作区", () => this.dispose()],
     ]);
     more.querySelector(".rw-menu-items")!.append(this.focusControl);
-    toolbar.append(more);
+
+    const readingGroup = html(doc, "div", undefined, "rw-toolbar-group");
+    readingGroup.dataset.group = "reading";
+    readingGroup.append(
+      translationMenu,
+      this.skimBtn,
+      this.captureBtn,
+      this.symbolBtn,
+    );
+    const collabGroup = html(doc, "div", undefined, "rw-toolbar-group");
+    collabGroup.dataset.group = "collab";
+    collabGroup.append(this.chatBtn, this.noteBtn);
+    const utilityGroup = html(doc, "div", undefined, "rw-toolbar-group");
+    utilityGroup.dataset.group = "utility";
+    utilityGroup.append(this.queueHost, more);
+
+    toolbar.append(readingGroup, collabGroup, utilityGroup);
     head.append(toolbar);
     this.shell.append(head);
     this.translatedPane = html(doc, "section", undefined, "rw-pdf-pane");
@@ -1016,6 +1102,140 @@ export class ReadingWorkspace {
       this.say("译文 PDF 已保存到 Zotero");
       await Zotero.Reader.open(result.id);
     });
+  }
+  private async exportBilingualSidecarJSON(): Promise<void> {
+    await this.ready;
+    if (!this.document || !this.articleTranslation)
+      throw new Error("图文内容尚未准备好。");
+    await this.assertSourceUnchanged();
+    const raw = exportBilingualSidecar(this.document, this.articleTranslation);
+    if (!raw.units.length) {
+      this.say("当前尚无已完成的译文可导出。");
+      return;
+    }
+    const sidecar: BilingualSidecar = {
+      ...raw,
+      units: raw.units.map((u) => ({
+        ...u,
+        engine: sanitizeSidecarEngine(u.engine),
+      })),
+    };
+    const win = this.panel.ownerDocument.defaultView;
+    const fp = createZoteroFilePicker(win);
+    if (!fp) throw new Error("当前 Zotero 环境无法打开文件保存对话框。");
+    const parent = this.attachment.parentItem || this.attachment;
+    const title = String(parent.getField("title") || this.attachment.key);
+    fp.init?.(
+      win || Zotero.getMainWindow(),
+      "导出双语译文 JSON",
+      fp.modeSave ?? 1,
+    );
+    fp.appendFilter?.("双语译文 JSON", "*.bilingual.json;*.json");
+    fp.defaultExtension = "json";
+    fp.defaultString = `${fileTitle(title)}.bilingual.json`;
+    const rv = await showZoteroFilePicker(fp);
+    const ok = rv === (fp.returnOK ?? 0) || rv === (fp.returnReplace ?? 2);
+    if (!ok || !fp.file) return;
+    await (Zotero.File as any).putContentsAsync(
+      fp.file,
+      JSON.stringify(sidecar, null, 2),
+    );
+    const dest = pickerFilePath(fp.file);
+    this.say(
+      `已导出 ${sidecar.units.length} 条双语译文 JSON${dest ? `：${dest}` : ""}`,
+    );
+  }
+  private async importBilingualSidecarJSON(): Promise<void> {
+    await this.ready;
+    if (!this.document || !this.articleTranslation)
+      throw new Error("图文内容尚未准备好。");
+    await this.assertSourceUnchanged();
+    const win = this.panel.ownerDocument.defaultView;
+    const fp = createZoteroFilePicker(win);
+    if (!fp) throw new Error("当前 Zotero 环境无法打开文件选择对话框。");
+    fp.init?.(
+      win || Zotero.getMainWindow(),
+      "导入双语译文 JSON",
+      fp.modeOpen ?? 0,
+    );
+    fp.appendFilter?.("双语译文 JSON", "*.bilingual.json;*.json");
+    const rv = await showZoteroFilePicker(fp);
+    if (rv !== (fp.returnOK ?? 0) || !fp.file) return;
+    const rawText = await (Zotero.File as any).getContentsAsync(fp.file);
+    let parsed: BilingualSidecar;
+    try {
+      parsed = JSON.parse(String(rawText || "")) as BilingualSidecar;
+    } catch {
+      throw new Error("双语译文 JSON 格式无效，无法解析。");
+    }
+    if (!parsed || parsed.schema !== 1 || !Array.isArray(parsed.units)) {
+      throw new Error(
+        "不支持的双语译文文件格式（需要 schema: 1 且包含 units 数组）。",
+      );
+    }
+    const currentSha = this.document.paper.pdfSha256;
+    const sidecarSha =
+      typeof parsed.paper?.pdfSha256 === "string"
+        ? parsed.paper.pdfSha256.trim()
+        : "";
+    const shaMismatch = Boolean(
+      sidecarSha && currentSha && sidecarSha !== currentSha,
+    );
+    if (shaMismatch && typeof win?.confirm === "function") {
+      const proceed = win.confirm(
+        "警告：所选双语译文 JSON 的原 PDF 指纹（pdfSha256）与当前论文不一致，可能来自不同版本或其他论文。\n是否仍按原文内容哈希尝试匹配导入？",
+      );
+      if (!proceed) {
+        this.say("已取消导入双语译文 JSON（PDF 指纹不一致）。");
+        return;
+      }
+    }
+    await this.assertSourceUnchanged();
+
+    const byId = new Map<string, BilingualSidecar["units"][number]>();
+    const byHash = new Map<string, BilingualSidecar["units"][number]>();
+    for (const u of parsed.units) {
+      if (!u || typeof u.text !== "string" || !u.text) continue;
+      if (u.id) byId.set(u.id, u);
+      if (u.contentHash) byHash.set(u.contentHash, u);
+    }
+    let matchedCount = 0;
+    let skippedExisting = 0;
+    const matchedSidecarEntries = new Set<BilingualSidecar["units"][number]>();
+    for (const unit of this.document.units || []) {
+      const match =
+        byId.get(unit.blockId) ||
+        byHash.get(unit.contentHash || fingerprint(unit.quote));
+      if (!match?.text) continue;
+      matchedCount++;
+      matchedSidecarEntries.add(match);
+      if (this.articleTranslation.rows[unit.blockId]?.status === "complete") {
+        skippedExisting++;
+      }
+    }
+    const importedCount = importBilingualSidecar(
+      this.document,
+      this.articleTranslation,
+      parsed,
+    );
+    const unmatchedCount = Math.max(
+      0,
+      parsed.units.length - matchedSidecarEntries.size,
+    );
+    if (
+      importedCount > 0 ||
+      (parsed.glossary && !this.articleTranslation.glossary)
+    ) {
+      await saveArticleTranslation(this.articleTranslation);
+      this.articleView.update(this.articleTranslation);
+    }
+    const mismatchNote = shaMismatch
+      ? "警告：PDF 指纹不一致，已按内容哈希匹配 · "
+      : "";
+    this.say(
+      `${mismatchNote}已导入 ${importedCount} 条（共命中 ${matchedCount} 条，跳过已译 ${skippedExisting} 条，文件未匹配 ${unmatchedCount} 条）`,
+      shaMismatch && importedCount === 0,
+    );
   }
   private button(text: string, action: () => unknown): HTMLButtonElement {
     const b = html(this.panel.ownerDocument, "button", text);

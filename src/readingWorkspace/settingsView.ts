@@ -27,6 +27,10 @@ import { isAbsoluteLocalPath } from "../utils/localPath";
 import { openPluginPreferencesTab } from "../utils/preferencesStartTab";
 import { html } from "./dom";
 import {
+  collectEnvironmentDiagnostics,
+  type EnvDiagnosticItem,
+} from "./envDiagnostics";
+import {
   READING_FEATURE_DEFS,
   READING_FEATURE_GROUPS,
   applyFeaturePreset,
@@ -61,6 +65,74 @@ export interface SettingsViewContext {
 export function renderSettingsView(ctx: SettingsViewContext): void {
   const { doc, content, attachment } = ctx;
   const form = html(doc, "div", undefined, "rw-form");
+
+  // 0. Local Environment Diagnostics Strip (read-only, zero network on open)
+  const envSection = html(doc, "section", undefined, "rw-env-bar");
+  const envHead = html(doc, "div", undefined, "rw-env-bar-head");
+  const envTitle = html(doc, "strong", "本机环境自检");
+  const envSummary = html(doc, "span", "检测中…", "rw-env-bar-summary");
+  const envChips = html(doc, "div", undefined, "rw-env-chips");
+  let envCheckSeq = 0;
+
+  const renderEnvItems = (
+    items: readonly EnvDiagnosticItem[],
+    probedNetwork: boolean,
+  ) => {
+    envChips.replaceChildren();
+    let readyCount = 0;
+    let missingCount = 0;
+    for (const item of items) {
+      if (item.status === "ready") readyCount++;
+      else if (item.status === "missing") missingCount++;
+      const chip = html(doc, "span", undefined, "rw-env-chip");
+      chip.dataset.envId = item.id;
+      chip.dataset.envStatus = item.status;
+      chip.title = `${item.label}：${item.detail}\n建议：${item.hint}`;
+      const dot = html(doc, "span", undefined, "rw-env-dot");
+      dot.setAttribute("aria-hidden", "true");
+      chip.append(dot, html(doc, "span", item.label, "rw-env-chip-label"));
+      chip.addEventListener("click", () => {
+        ctx.say(
+          `${item.label}：${item.detail}（${item.hint}）`,
+          item.status === "missing",
+        );
+      });
+      envChips.append(chip);
+    }
+    const parts = [`就绪 ${readyCount}/${items.length}`];
+    if (missingCount > 0) parts.push(`缺失 ${missingCount}`);
+    if (probedNetwork) parts.push("已探测本机服务");
+    envSummary.textContent = parts.join(" · ");
+  };
+
+  const recheckBtn = ctx.button("重新检测", () => runEnvDiagnostics(true));
+  recheckBtn.className = "rw-env-recheck";
+  recheckBtn.title = "重新检查本机工具路径，并探测本机 PDF2zh 回环服务状态";
+
+  const runEnvDiagnostics = async (probeNetwork: boolean) => {
+    const seq = ++envCheckSeq;
+    recheckBtn.disabled = true;
+    envSummary.textContent = probeNetwork ? "正在检测与探测…" : "检测中…";
+    try {
+      const items = await collectEnvironmentDiagnostics({ probeNetwork });
+      if (seq !== envCheckSeq || ctx.closed() || !envSection.isConnected) {
+        return;
+      }
+      renderEnvItems(items, probeNetwork);
+    } catch {
+      if (seq === envCheckSeq && !ctx.closed() && envSection.isConnected) {
+        envSummary.textContent = "自检失败";
+      }
+    } finally {
+      if (seq === envCheckSeq && envSection.isConnected) {
+        recheckBtn.disabled = false;
+      }
+    }
+  };
+
+  envHead.append(envTitle, envSummary, recheckBtn);
+  envSection.append(envHead, envChips);
+  form.append(envSection);
 
   // 1. Feature Switches (all default true, live update)
   const flagsBox = html(doc, "section", undefined, "rw-form rw-feature-flags");
@@ -484,4 +556,5 @@ export function renderSettingsView(ctx: SettingsViewContext): void {
     ),
   );
   content.append(form);
+  void runEnvDiagnostics(false);
 }

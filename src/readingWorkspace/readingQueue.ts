@@ -29,12 +29,6 @@ export interface ReadingQueueState {
   updatedAt: string;
 }
 
-export interface QueueItemEntry {
-  itemKey: string;
-  title: string;
-  stage: ReadingStage;
-}
-
 function queueFile(libraryURI: string): string {
   return `reading-queue-${fingerprint(libraryURI)}.json`;
 }
