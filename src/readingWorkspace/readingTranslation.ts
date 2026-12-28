@@ -15,7 +15,174 @@ import type {
   UnitResult,
 } from "./types";
 // Preserve callers of the original module while presentation depends on types only.
-export type { ArticleTranslation, TranslationUsage, UnitResult } from "./types";
+export type { ArticleTranslation } from "./types";
+export const GOOGLE_DIRECT_TRANSLATE_URL =
+  "https://translate.googleapis.com/translate_a/single?client=gtx&sl=en&tl=zh-CN&dt=t";
+const GOOGLE_DIRECT_TIMEOUT_MS = 30000;
+const GOOGLE_DIRECT_PACING_MS = 200;
+export interface GoogleDirectTranslateOptions {
+  transport?: typeof Zotero.HTTP.request;
+  sourceLang?: string;
+  targetLang?: string;
+  timeoutMs?: number;
+}
+/** Normalize only trivial case/whitespace mangling that Google gtx introduces on placeholders. */
+export function normalizeGooglePlaceholders(text: string): string {
+  return text.replace(
+    /RW[ \t\u00a0\u3000]*(PROTECTED|NUM)[ \t\u00a0\u3000]*(\d+)[ \t\u00a0\u3000]*TOKEN/gi,
+    (_, kind: string, index: string) => `RW${kind.toUpperCase()}${index}TOKEN`,
+  );
+}
+function googleDirectStatusError(status: number): Error {
+  if (status === 429)
+    return new Error(
+      "Google 翻译直连请求过于频繁（HTTP 429），请稍后重试或切换为 AI 翻译服务。",
+    );
+  if (status === 503)
+    return new Error(
+      "Google 翻译直连服务暂时不可用（HTTP 503），请稍后重试或切换为 AI 翻译服务。",
+    );
+  if (status === 0)
+    return new Error(
+      "无法连接 Google 翻译直连服务，请检查网络或代理设置，或切换为 AI 翻译服务。",
+    );
+  return new Error(
+    `Google 翻译直连请求失败（HTTP ${status}），请稍后重试或切换为 AI 翻译服务。`,
+  );
+}
+function delayWithSignal(ms: number, signal?: AbortSignal): Promise<void> {
+  if (signal?.aborted) return Promise.reject(new Error("已暂停"));
+  if (ms <= 0) return Promise.resolve();
+  const win =
+    typeof Zotero !== "undefined" ? Zotero.getMainWindow?.() : undefined;
+  const host: any = typeof win?.setTimeout === "function" ? win : globalThis;
+  if (typeof host?.setTimeout !== "function") return Promise.resolve();
+  return new Promise((resolve, reject) => {
+    if (signal?.aborted) {
+      reject(new Error("已暂停"));
+      return;
+    }
+    const onAbort = () => {
+      host.clearTimeout?.(timer);
+      reject(new Error("已暂停"));
+    };
+    const timer: ReturnType<typeof setTimeout> = host.setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+/** Keyless Google Translate direct POST fallback when Translate for Zotero is absent. */
+export async function translateGoogleDirect(
+  text: string,
+  signal?: AbortSignal,
+  options?: GoogleDirectTranslateOptions,
+): Promise<string> {
+  if (signal?.aborted) throw new Error("已暂停");
+  if (!text.trim()) return "";
+  const request =
+    options?.transport ||
+    (typeof Zotero !== "undefined" && Zotero.HTTP?.request
+      ? Zotero.HTTP.request.bind(Zotero.HTTP)
+      : undefined);
+  if (!request) {
+    throw new Error("当前环境不支持网络请求，无法使用 Google 直连翻译。");
+  }
+  const sourceLang = options?.sourceLang || "en";
+  const targetLang = options?.targetLang || "zh-CN";
+  const url =
+    sourceLang === "en" && targetLang === "zh-CN"
+      ? GOOGLE_DIRECT_TRANSLATE_URL
+      : `https://translate.googleapis.com/translate_a/single?client=gtx&sl=${encodeURIComponent(sourceLang)}&tl=${encodeURIComponent(targetLang)}&dt=t`;
+  const timeout = options?.timeoutMs ?? GOOGLE_DIRECT_TIMEOUT_MS;
+  const abortCleanups: Array<() => void> = [];
+  let response: any;
+  try {
+    response = await request("POST", url, {
+      headers: {
+        "Content-Type": "application/x-www-form-urlencoded; charset=UTF-8",
+      },
+      body: `q=${encodeURIComponent(text)}`,
+      responseType: "json",
+      timeout,
+      successCodes: false,
+      logBodyLength: 0,
+      requestObserver: (xhr: XMLHttpRequest) => {
+        if (signal?.aborted) {
+          xhr.abort();
+          return;
+        }
+        if (signal) {
+          const abortXhr = () => xhr.abort();
+          signal.addEventListener("abort", abortXhr, { once: true });
+          abortCleanups.push(() =>
+            signal.removeEventListener("abort", abortXhr),
+          );
+        }
+      },
+    } as any);
+  } catch (error) {
+    if (signal?.aborted) throw new Error("已暂停");
+    const record = (error || {}) as {
+      status?: unknown;
+      xmlhttp?: { status?: unknown };
+      name?: unknown;
+      message?: unknown;
+    };
+    const status = Number(record.status || record.xmlhttp?.status) || 0;
+    if (status === 429 || status === 503 || status >= 400) {
+      throw googleDirectStatusError(status);
+    }
+    const detail = `${record.name || ""} ${record.message || error || ""}`;
+    if (/\b429\b/.test(detail)) throw googleDirectStatusError(429);
+    if (/\b503\b/.test(detail)) throw googleDirectStatusError(503);
+    if (/timeout|timed out/i.test(detail)) {
+      throw new Error(
+        "Google 翻译直连请求超时，请检查网络后重试或切换为 AI 翻译服务。",
+      );
+    }
+    if (error instanceof Error) throw error;
+    throw new Error(String(error || "Google 翻译直连请求失败，请稍后重试。"));
+  } finally {
+    for (const cleanup of abortCleanups) cleanup();
+  }
+  if (signal?.aborted) throw new Error("已暂停");
+  if (
+    typeof response?.status === "number" &&
+    (response.status < 200 || response.status >= 300)
+  ) {
+    throw googleDirectStatusError(response.status);
+  }
+  let data: unknown = response?.response;
+  if (typeof data === "string") {
+    try {
+      data = JSON.parse(data);
+    } catch {
+      data = undefined;
+    }
+  } else if (data == null && typeof response?.responseText === "string") {
+    try {
+      data = JSON.parse(response.responseText);
+    } catch {
+      data = undefined;
+    }
+  }
+  if (!Array.isArray(data) || !Array.isArray(data[0])) {
+    throw new Error("Google 翻译直连返回格式异常，请稍后重试。");
+  }
+  const joined = data[0]
+    .map((segment: unknown) =>
+      Array.isArray(segment) && typeof segment[0] === "string"
+        ? segment[0]
+        : "",
+    )
+    .join("");
+  if (!joined.trim()) {
+    throw new Error("Google 翻译直连未返回译文，请稍后重试。");
+  }
+  return normalizeGooglePlaceholders(joined);
+}
 export interface BatchInput {
   units: Array<{ id: string; text: string }>;
   paragraphs: Array<{ context: string; ids: string[] }>;
@@ -118,38 +285,87 @@ export function configuredArticleEngine(
       /* Validate below. */
     }
   }
-  if (["google", "bing"].includes(selected))
+  if (selected === "google" || selected === "bing") {
+    const hasPdfTranslate = () =>
+      typeof (globalThis as any).Zotero?.PDFTranslate?.api?.translate ===
+      "function";
+    const directGoogle = selected === "google" && !hasPdfTranslate();
+    let directQueue: Promise<void> = Promise.resolve();
+    let lastDirectAt = 0;
+    const runDirectSerialized = async <T>(
+      signal: AbortSignal,
+      task: () => Promise<T>,
+    ): Promise<T> => {
+      if (signal.aborted) throw new Error("已暂停");
+      const previous = directQueue;
+      let release!: () => void;
+      directQueue = new Promise<void>((resolve) => {
+        release = resolve;
+      });
+      await previous;
+      try {
+        if (signal.aborted) throw new Error("已暂停");
+        if (lastDirectAt > 0) {
+          const waitMs = GOOGLE_DIRECT_PACING_MS - (Date.now() - lastDirectAt);
+          if (waitMs > 0) await delayWithSignal(waitMs, signal);
+        }
+        if (signal.aborted) throw new Error("已暂停");
+        try {
+          return await task();
+        } finally {
+          lastDirectAt = Date.now();
+        }
+      } finally {
+        release();
+      }
+    };
     return {
-      id: `translate-for-zotero:${selected}`,
-      label: selected === "google" ? "Google" : "Bing",
+      id: directGoogle ? "google-direct" : `translate-for-zotero:${selected}`,
+      label:
+        selected === "google"
+          ? directGoogle
+            ? "Google（直连）"
+            : "Google"
+          : "Bing",
       ai: false,
       maxBatchSize: 1,
       async translate(batch, signal) {
-        const api = (Zotero as any).PDFTranslate?.api;
-        if (!api?.translate)
+        const api = (globalThis as any).Zotero?.PDFTranslate?.api;
+        if (api?.translate) {
+          const translations = [];
+          for (const unit of batch.units) {
+            if (signal.aborted) throw new Error("已暂停");
+            const response = await api.translate(unit.text, {
+              pluginID: "zotero-llm@github.com.yilewang",
+              service: selected,
+              langfrom: "en",
+              langto: "zh-CN",
+            });
+            if (signal.aborted) throw new Error("已暂停");
+            if (["fail", "error"].includes(response.status))
+              throw new Error("翻译服务暂不可用，请稍后重试。");
+            translations.push({
+              id: unit.id,
+              text: String(response.result || response.translation || ""),
+            });
+          }
+          return { translations };
+        }
+        if (selected !== "google")
           throw new Error(
             "请启用 Translate for Zotero，或在翻译设置中选择 AI 服务。",
           );
         const translations = [];
         for (const unit of batch.units) {
-          if (signal.aborted) throw new Error("已暂停");
-          const response = await api.translate(unit.text, {
-            pluginID: "zotero-llm@github.com.yilewang",
-            service: selected,
-            langfrom: "en",
-            langto: "zh-CN",
-          });
-          if (signal.aborted) throw new Error("已暂停");
-          if (["fail", "error"].includes(response.status))
-            throw new Error("翻译服务暂不可用，请稍后重试。");
-          translations.push({
-            id: unit.id,
-            text: String(response.result || response.translation || ""),
-          });
+          const text = await runDirectSerialized(signal, () =>
+            translateGoogleDirect(unit.text, signal, { transport }),
+          );
+          translations.push({ id: unit.id, text });
         }
         return { translations };
       },
     };
+  }
   const custom = selected === "custom" || (selected === "deepseek" && !entry);
   const base = String(
     custom
@@ -403,9 +619,11 @@ export async function translateArticle(
   options.progress(snapshot);
   // Bootstrap loads this module into a plain script sandbox, not a DOM
   // window. Obtain the native constructor from Zotero explicitly.
-  const controller = new (
-    Zotero.getMainWindow() as any
-  ).AbortController() as AbortController;
+  const AbortControllerCtor =
+    (typeof Zotero !== "undefined"
+      ? (Zotero.getMainWindow?.() as any)?.AbortController
+      : undefined) || globalThis.AbortController;
+  const controller = new AbortControllerCtor() as AbortController;
   const cancel = () => controller.abort();
   options.signal.addEventListener("abort", cancel, { once: true });
   if (options.signal.aborted) cancel();
@@ -671,6 +889,39 @@ export interface BilingualSidecar {
   }>;
 }
 
+/** Strip custom endpoint URLs/hosts from engine tags before portable export (Redline #5). */
+export function sanitizeSidecarEngine(engine: string): string {
+  const raw = String(engine || "").trim();
+  if (!raw) return "";
+  if (!/https?:\/\/|\/\//i.test(raw)) return raw;
+  const pipeIndex = raw.lastIndexOf("|");
+  if (pipeIndex !== -1) {
+    const model = raw
+      .slice(pipeIndex + 1)
+      .replace(/https?:\/\/\S+|\/\/\S+/gi, "")
+      .trim();
+    return model ? `ai:${model}` : "ai";
+  }
+  if (/^openai-compatible:/i.test(raw)) {
+    const rest = raw.slice("openai-compatible:".length);
+    const withoutUrl = rest.replace(
+      /^https?:\/\/(?:[^/@\s]+@)?(?:\[[^\]]+\]|[^/:\s]+)(?::\d+)?(?:\/[^:\s]*)?/i,
+      "",
+    );
+    const model = withoutUrl.replace(/^:+/, "").trim();
+    return model && !/https?:\/\/|\/\//i.test(model)
+      ? `openai-compatible:${model}`
+      : "openai-compatible";
+  }
+  const cleaned = raw
+    .replace(/https?:\/\/\S+|\/\/\S+/gi, "")
+    .replace(/^[:|\s]+|[:|\s]+$/g, "")
+    .replace(/:{2,}/g, ":")
+    .trim();
+  if (!cleaned || /^https?$/i.test(cleaned)) return "ai";
+  return cleaned;
+}
+
 /** Export completed unit translations with content hashes for portable reuse. */
 export function exportBilingualSidecar(
   document: ReadingDocument,
@@ -685,7 +936,7 @@ export function exportBilingualSidecar(
         source: unit.quote,
         contentHash: unit.contentHash || fingerprint(unit.quote),
         text: row.text,
-        engine: row.engine,
+        engine: sanitizeSidecarEngine(row.engine),
       },
     ];
   });
@@ -718,7 +969,7 @@ export function importBilingualSidecar(
       id: unit.blockId,
       source: unit.quote,
       text: match.text,
-      engine: match.engine || "imported-sidecar",
+      engine: sanitizeSidecarEngine(match.engine || "") || "imported-sidecar",
       status: "complete",
     };
     imported++;
