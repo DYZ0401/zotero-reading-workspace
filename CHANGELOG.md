@@ -1,6 +1,13 @@
 # Changelog
 
-本项目基于 `yilewang/llm-for-zotero@61f92e6`（`v3.9.23`）定制演进，按阶段归档主要版本变更。
+本项目基于 `yilewang/llm-for-zotero@6a124469`（`v3.9.25`）定制演进，按阶段归档主要版本变更。
+
+## 3.9.25-reading.1
+
+- **同步上游 `llm-for-zotero@6a124469`（`v3.9.25`）**：合并上游最新后台 PDF 读取防跳转、引文链接保留、任务进度卡片、流式交互与快捷键增强及 `parse5` 8.1.1 依赖升级，继续保持独立手动更新通道与 0 架构/循环违规。
+- **开箱即用与长论文/便携能力增强**：新增免 API Key Google 直连翻译回退与双语译文侧车 JSON（Sidecar）导入导出（自动脱敏引擎 URL）；设置页新增零静默请求的本机环境自检条（`envDiagnostics.ts`）与 243 项偏好同步分类校验；新增 `documentSampling.ts` 支持长论文按章节与符号均衡采样；补齐原生 DOM HTML→Markdown 内置回退导出（无需 Better Notes 即可独立导出，安装时仍优先复用 Better Notes）。
+- **Zotero 私有 API 隔离与核心模块拆分（Stage 2A/2B）**：统一收敛所有 Zotero 私有接口与 Xray 边界至 `zoteroInternals.ts`（含 `probeZoteroCapabilities()` 运行时能力探测），并将全部上游跨层依赖隔离至 `host/`（`agentHost` / `fsHost` / `mineruHost` / `noteHost` / `panelHost`）；将 `readerAdapter.ts`、`translationPane.ts` 与 `workspace.ts` 拆分为 `readerTextExtract`、`readerLinkedAnnotations`、`translationAnnotationUi`、`translationSelection`、`translationController`、`selectionController`、`draftController` 等单向无环模块，达成全仓 `check:unused-code` 0 未使用声明。
+- **Zotero 10+ / Zotero 11.0（Gecko 153）兼容与发布审计**：将 `manifest.json` 的 `strict_max_version` 提升至 `9999.*`（保留 `strict_min_version: "10.0"`）；修复新建文库默认项目 ID 回退（`default`）使顶栏 `+ 入队` 正常工作；更新原生工作流测试鼠标事件兼容 Gecko 153 `window.synthesizeMouseEvent`。独立验证通过全部静态门禁、166/166 Node 单测、7/7 Python Word 导出单测及 58/58 隔离 Zotero 11.0 原生工作流测试；安装包 `releases/zotero-reading-workspace-3.9.25-reading.1.xpi`（`4,874,822` 字节，198 文件，SHA-256 `32c8ad140a991b10ee00b4f95076d9d96a6238995d8e2740147238da157f35d3`）。
 
 ## 3.9.23-reading.23
 

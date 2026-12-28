@@ -1,6 +1,6 @@
 # Zotero Reading Workspace (`zotero-reading-workspace`)
 
-面向科研工作者与工程研究者的 Zotero 10 一体化论文阅读与研究笔记工作区插件（基于 [`yilewang/llm-for-zotero@6a124469`](https://github.com/yilewang/llm-for-zotero) 深度定制与工程化重构）。
+面向科研工作者与工程研究者的 Zotero 10+（兼容 Zotero 10 / 11）一体化论文阅读与研究笔记工作区插件（基于 [`yilewang/llm-for-zotero@6a124469`](https://github.com/yilewang/llm-for-zotero) 深度定制与工程化重构）。
 
 - 📖 **完整中文使用说明书**：[USER_GUIDE.md](./USER_GUIDE.md)
 - 📜 **开发与 AI 协作红线**：[AGENTS.md](./AGENTS.md)
@@ -56,9 +56,14 @@ zotero-reading-workspace/
 │   ├── modules/preferences/    # Zotero 首选项面板 UI（readingWorkspacePanel.ts）
 │   └── readingWorkspace/       # 阅读工作区核心与各独立特性模块
 │       ├── workspace.ts        # 主协调器（生命周期、状态管理与事件调度）
+│       ├── translationController.ts / selectionController.ts / draftController.ts
+│       ├── translationPane.ts / translationAnnotationUi.ts / translationSelection.ts
+│       ├── readerAdapter.ts / readerTextExtract.ts / readerLinkedAnnotations.ts
+│       ├── zoteroInternals.ts  # 统一 Zotero 私有接口、Xray 边界与运行时能力探测
+│       ├── host/               # 上游薄桥接层（agentHost / fsHost / mineruHost / noteHost / panelHost）
 │       ├── prompts.ts          # 统一中文 Agent/翻译提示词定义与定制入口
-│       ├── settingsView.ts / projectView.ts / notesView.ts / dom.ts
-│       ├── agentBridge.ts / translationPane.ts / readerAdapter.ts
+│       ├── settingsView.ts / envDiagnostics.ts / projectView.ts / notesView.ts / dom.ts
+│       ├── agentBridge.ts / antigravityTask.ts / documentSampling.ts
 │       ├── mineruEnrichment.ts / readingTranslation.ts / pageScrollMap.ts
 │       ├── referencePreview.ts / symbolGlossary.ts / regionCapture.ts
 │       ├── quickLookup.ts / phrasebank.ts / skimTriage.ts
@@ -83,10 +88,10 @@ zotero-reading-workspace/
 
 ```sh
 python3 scripts/install-reading-workspace.py \
-  --profile /home/dyz/.zotero/zotero/0pukmm5l.default \
-  --data /home/dyz/Data/Zotero \
-  --xpi releases/zotero-reading-workspace-3.9.23-reading.23.xpi \
-  --pandoc /home/dyz/.zotero/zotero/0pukmm5l.default/reading-workspace/runtime/pandoc
+  --profile ~/.zotero/zotero/<your-profile>.default \
+  --data ~/Zotero \
+  --xpi releases/zotero-reading-workspace-3.9.25-reading.1.xpi \
+  --pandoc ~/.zotero/zotero/<your-profile>.default/reading-workspace/runtime/pandoc
 ```
 
 回滚到安装前版本：
@@ -104,23 +109,28 @@ python3 scripts/install-reading-workspace.py \
 
 ## 开发、测试与独立打包
 
-环境要求：Node.js 24+、Python 3.10+、Zotero 10（如运行原生回归测试）。
+环境要求：Node.js 24+、Python 3.10+、Zotero 10+（已在 Zotero 11.0 隔离实测；运行原生回归测试时需要）。
 
 ```sh
-# 1. 类型检查、架构分层与循环依赖检查
+# 1. 格式/Lint、偏好分类、类型检查、架构分层、循环依赖与未使用代码检查
+npm run lint:check
+npm run check:pref-classification
 npm run typecheck
 npm run check:architecture
 npm run check:cycles
+npm run check:unused-code
 
 # 2. 运行全部 Node 单元测试（自动覆盖 test-node/*.test.ts）与 Python Word OOXML 测试
 npm run test:reading
 python3 test-node/test_word_export.py
 
-# 3. 运行隔离的 Zotero 10 原生工作流回归测试（仅使用 .scaffold/test/profile）
+# 3. 运行隔离的 Zotero 原生工作流回归测试（仅使用 .scaffold/test/profile）
 node scripts/reading-command.mjs native \
   test-workflows/readingWorkspace.features.workflow.test.ts \
   test-workflows/readingWorkspace.workflow.test.ts \
-  test-workflows/readingWorkspace.annotation.workflow.test.ts
+  test-workflows/readingWorkspace.annotation.workflow.test.ts \
+  test-workflows/readingWorkspace.interaction.workflow.test.ts \
+  test-workflows/readingWorkspace.quality.workflow.test.ts
 
 # 4. 一键校验、生产构建、XPI 内容审计并生成 releases/*.xpi 与 .sha256
 node scripts/package-release.mjs
@@ -132,6 +142,6 @@ node scripts/package-release.mjs
 
 本项目主代码与定制扩展均遵循 **AGPL-3.0-or-later** 开源协议；第三方内嵌/参考组件各自保留原许可与声明（详见 [WORKSPACE.md](./WORKSPACE.md#参考与许可)）：
 
-- [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)（基线 `61f92e6f733d2aaf806461e763679e7371cfc7bc`）
+- [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)（基线 `6a124469`，`v3.9.25`）
 - [Bilingual Reader (`zbr`)](https://github.com/isCopyman/zotero-bilingual-reader)（MIT 许可）
 - [Better Notes](https://github.com/windingwind/zotero-better-notes)、[Zotero PDF2zh](https://github.com/guaguastandup/zotero-pdf2zh)、[Pandoc](https://github.com/jgm/pandoc) 与 [KaTeX](https://katex.org/)
