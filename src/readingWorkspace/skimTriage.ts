@@ -1,4 +1,8 @@
 import { runIsolatedTask } from "./agentBridge";
+import {
+  formatSampledExcerpts,
+  sampleDocumentExcerpts,
+} from "./documentSampling";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { buildSkimTriagePrompt } from "./prompts";
@@ -103,22 +107,17 @@ export async function generateSkimBrief(
   signal: AbortSignal,
 ): Promise<string> {
   const facets = analyzeSkimFacets(doc);
+  const excerpts = sampleDocumentExcerpts(doc, {
+    maxBlocks: 44,
+    maxCharsPerBlock: 300,
+  });
   const digest = [
     `Title: ${facets.title}`,
     `Headings: ${facets.headings.slice(0, 14).join(" | ")}`,
-    ...doc.blocks
-      .slice(0, 25)
-      .map(
-        (b) =>
-          `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 320)}`,
-      ),
-    ...doc.blocks
-      .slice(-8)
-      .map(
-        (b) =>
-          `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 280)}`,
-      ),
-  ].join("\n");
+    formatSampledExcerpts(excerpts),
+  ]
+    .filter(Boolean)
+    .join("\n");
 
   const prompt = buildSkimTriagePrompt(digest);
 

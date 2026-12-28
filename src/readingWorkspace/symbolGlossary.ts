@@ -1,6 +1,7 @@
 import katex from "katex";
 import { runIsolatedTask } from "./agentBridge";
 import { fingerprint } from "./document";
+import { formatBlockForPrompt, sampleSymbolBlocks } from "./documentSampling";
 import { html } from "./dom";
 import { isFeatureEnabled } from "./featureFlags";
 import { buildSymbolGlossaryPrompt } from "./prompts";
@@ -151,15 +152,9 @@ export async function enrichSymbolGlossaryWithAI(
   existing: readonly SymbolEntry[],
   signal: AbortSignal,
 ): Promise<SymbolEntry[]> {
-  const sampleBlocks = doc.blocks
-    .filter((b) => b.kind === "formula" || b.quote.includes("$"))
-    .slice(0, 45)
-    .map((b) =>
-      `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.markdown || b.quote}`.slice(
-        0,
-        400,
-      ),
-    )
+  const sampleBlocks = sampleSymbolBlocks(doc, 45)
+    .map((b) => formatBlockForPrompt(b, 400, true))
+    .filter(Boolean)
     .join("\n");
   if (!sampleBlocks.trim()) return [...existing];
 

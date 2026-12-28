@@ -2,6 +2,13 @@ import { createFinalizedZoteroNote } from "../services/notePersistence";
 import { renderRawNoteHtml } from "../services/notes/noteRendering";
 import { runIsolatedTask } from "./agentBridge";
 import { fingerprint } from "./document";
+import {
+  formatSampledExcerpts,
+  isExcludedSectionHeading,
+  sampleDocumentExcerpts,
+  type BucketWeights,
+  type SampledExcerpt,
+} from "./documentSampling";
 import { html } from "./dom";
 import { openNote } from "./notes";
 import { buildEvidenceMatrixCellPrompt } from "./prompts";
@@ -186,27 +193,113 @@ const COLUMN_KEYWORDS: Record<string, RegExp> = {
   speedup: /\b(?:speedup|throughput|latency reduction|energy)\b/i,
 };
 
+const COLUMN_BUCKET_WEIGHTS: Record<string, BucketWeights> = {
+  task: { intro: 0.35, method: 0.2, experiments: 0.35, conclusion: 0.1 },
+  state_action: {
+    intro: 0.1,
+    method: 0.55,
+    experiments: 0.25,
+    conclusion: 0.1,
+  },
+  algo: { intro: 0.15, method: 0.5, experiments: 0.25, conclusion: 0.1 },
+  sim2real: { intro: 0.1, method: 0.2, experiments: 0.55, conclusion: 0.15 },
+  metrics: { intro: 0.1, method: 0.15, experiments: 0.55, conclusion: 0.2 },
+  limits: { intro: 0.1, method: 0.15, experiments: 0.35, conclusion: 0.4 },
+  problem: { intro: 0.5, method: 0.25, experiments: 0.15, conclusion: 0.1 },
+  method: { intro: 0.15, method: 0.5, experiments: 0.25, conclusion: 0.1 },
+  data: { intro: 0.15, method: 0.2, experiments: 0.55, conclusion: 0.1 },
+  results: { intro: 0.1, method: 0.15, experiments: 0.55, conclusion: 0.2 },
+  workload: { intro: 0.25, method: 0.2, experiments: 0.45, conclusion: 0.1 },
+  bottleneck: { intro: 0.35, method: 0.3, experiments: 0.25, conclusion: 0.1 },
+  design: { intro: 0.15, method: 0.5, experiments: 0.25, conclusion: 0.1 },
+  speedup: { intro: 0.1, method: 0.15, experiments: 0.55, conclusion: 0.2 },
+};
+
+export function resolveMatrixColumnWeights(
+  column: MatrixColumn,
+): BucketWeights {
+  if (COLUMN_BUCKET_WEIGHTS[column.id]) {
+    return COLUMN_BUCKET_WEIGHTS[column.id];
+  }
+  const cue = `${column.label} ${column.promptHint}`;
+  if (
+    /\b(?:limit|drawback|failure|assumption|risk|future)\b|局限|不足|失效|风险/i.test(
+      cue,
+    )
+  ) {
+    return { intro: 0.1, method: 0.15, experiments: 0.35, conclusion: 0.4 };
+  }
+  if (
+    /\b(?:metric|result|ablation|benchmark|speedup|sim-?to-?real|hardware|eval|dataset)\b|实验|指标|结果|消融|硬件|数据集|收益/i.test(
+      cue,
+    )
+  ) {
+    return { intro: 0.1, method: 0.15, experiments: 0.55, conclusion: 0.2 };
+  }
+  if (
+    /\b(?:method|algo|arch|model|design|formulat|loss|control|state|action)\b|方法|算法|模型|架构|设计|控制/i.test(
+      cue,
+    )
+  ) {
+    return { intro: 0.15, method: 0.5, experiments: 0.25, conclusion: 0.1 };
+  }
+  if (
+    /\b(?:problem|motivation|background|task|bottleneck)\b|问题|背景|动机|场景|瓶颈/i.test(
+      cue,
+    )
+  ) {
+    return { intro: 0.45, method: 0.25, experiments: 0.2, conclusion: 0.1 };
+  }
+  return { intro: 0.2, method: 0.3, experiments: 0.35, conclusion: 0.15 };
+}
+
+function columnKeywordRegex(column: MatrixColumn): RegExp {
+  if (COLUMN_KEYWORDS[column.id]) return COLUMN_KEYWORDS[column.id];
+  const terms = column.label
+    .split(/[^\w\u4e00-\u9fa5]+/)
+    .map((t) => t.trim())
+    .filter(Boolean);
+  return new RegExp(terms.join("|") || ".*", "i");
+}
+
+function findLocalMatrixHits(
+  doc: ReadingDocument,
+  column: MatrixColumn,
+  maxHits: number,
+): Array<{ blockId: string; text: string; page: number }> {
+  const rx = columnKeywordRegex(column);
+  const hits: Array<{ blockId: string; text: string; page: number }> = [];
+  let inExcluded = false;
+  for (const b of doc.blocks) {
+    if (b.kind === "heading") {
+      inExcluded = isExcludedSectionHeading(b.quote.trim());
+      continue;
+    }
+    if (inExcluded) continue;
+    const raw =
+      b.kind === "table"
+        ? [b.caption, b.markdown, b.quote].filter(Boolean).join(" ")
+        : b.quote;
+    const text = raw.replace(/\s+/g, " ").trim();
+    if (b.kind !== "table" && text.length < 20) continue;
+    if (rx.test(text)) {
+      hits.push({
+        blockId: b.blockId,
+        text: text.slice(0, 140),
+        page: (b.locations[0]?.pageIndex ?? 0) + 1,
+      });
+      if (hits.length >= maxHits) break;
+    }
+  }
+  return hits;
+}
+
 /** Deterministic cue extraction per paper & matrix column with page anchors. */
 export function extractLocalMatrixCell(
   doc: ReadingDocument,
   column: MatrixColumn,
 ): MatrixCell {
-  const rx =
-    COLUMN_KEYWORDS[column.id] ||
-    new RegExp(column.label.replace(/[^\w\u4e00-\u9fa5]+/g, "|") || ".*", "i");
-  const hits: Array<{ text: string; page: number }> = [];
-  for (const b of doc.blocks) {
-    if (b.kind === "heading") continue;
-    const text = b.quote.trim();
-    if (text.length < 20) continue;
-    if (rx.test(text)) {
-      hits.push({
-        text: text.slice(0, 140),
-        page: (b.locations[0]?.pageIndex ?? 0) + 1,
-      });
-      if (hits.length >= 2) break;
-    }
-  }
+  const hits = findLocalMatrixHits(doc, column, 2);
   const pages = [...new Set(hits.map((h) => h.page))];
   return {
     value: hits.length
@@ -219,19 +312,34 @@ export function extractLocalMatrixCell(
   };
 }
 
+/** Build column-aware sampled excerpts seeded with top local keyword hits. */
+export function sampleMatrixColumnExcerpts(
+  doc: ReadingDocument,
+  column: MatrixColumn,
+  weights?: BucketWeights,
+  maxBlocks = 48,
+): SampledExcerpt[] {
+  const seedBlockIds = findLocalMatrixHits(doc, column, 6).map(
+    (h) => h.blockId,
+  );
+  return sampleDocumentExcerpts(doc, {
+    maxBlocks,
+    maxCharsPerBlock: 300,
+    minBlockChars: 17,
+    weights: weights ?? resolveMatrixColumnWeights(column),
+    seedBlockIds,
+  });
+}
+
 export async function fillMatrixCellWithAI(
   doc: ReadingDocument,
   column: MatrixColumn,
   signal: AbortSignal,
+  weights?: BucketWeights,
 ): Promise<MatrixCell> {
-  const excerpts = doc.blocks
-    .filter((b) => b.quote.trim().length > 16)
-    .slice(0, 50)
-    .map(
-      (b) =>
-        `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 300)}`,
-    )
-    .join("\n");
+  const excerpts = formatSampledExcerpts(
+    sampleMatrixColumnExcerpts(doc, column, weights),
+  );
   const prompt = buildEvidenceMatrixCellPrompt(
     column.label,
     column.promptHint,

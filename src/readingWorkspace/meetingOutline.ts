@@ -1,5 +1,11 @@
 import { runIsolatedTask } from "./agentBridge";
 import type { NativeAnnotationRecord } from "./annotationProjection";
+import {
+  formatSampledExcerpts,
+  isExcludedSectionHeading,
+  sampleDocumentExcerpts,
+  sampleSymbolBlocks,
+} from "./documentSampling";
 import { html } from "./dom";
 import { appendAnswer } from "./notes";
 import { buildMeetingOutlinePrompt } from "./prompts";
@@ -19,7 +25,7 @@ export function buildLocalMeetingOutline(
   const headings = doc.blocks
     .filter((b) => b.kind === "heading")
     .map((b) => b.quote.trim())
-    .filter(Boolean)
+    .filter((h) => Boolean(h) && !isExcludedSectionHeading(h))
     .slice(0, 10);
   const firstText = doc.blocks
     .filter((b) => b.kind !== "heading" && b.quote.trim().length > 40)
@@ -28,20 +34,44 @@ export function buildLocalMeetingOutline(
       (b) =>
         `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 220)}`,
     );
-  const formulas = doc.blocks
-    .filter((b) => b.kind === "formula")
+  const sampledFormulas = sampleSymbolBlocks(doc, 32).filter(
+    (b) => b.kind === "formula",
+  );
+  const formulaSource = sampledFormulas.length
+    ? sampledFormulas
+    : doc.blocks.filter((b) => b.kind === "formula");
+  const formulas = formulaSource
     .slice(0, 4)
     .map(
       (b) =>
         `- [p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${(b.markdown || b.quote).slice(0, 140)}`,
     );
-  const figuresAndTables = doc.blocks
-    .filter((b) => (b.kind === "figure" || b.kind === "table") && b.caption)
+  const sampledMedia = sampleDocumentExcerpts(doc, {
+    maxBlocks: 48,
+    maxCharsPerBlock: 200,
+    weights: { intro: 0.1, method: 0.25, experiments: 0.55, conclusion: 0.1 },
+  }).filter(
+    (e) =>
+      (e.block.kind === "figure" || e.block.kind === "table") &&
+      e.block.caption,
+  );
+  const figuresAndTables = (
+    sampledMedia.length
+      ? sampledMedia.map((e) => ({
+          page: e.pageNumber,
+          caption: e.block.caption!,
+        }))
+      : doc.blocks
+          .filter(
+            (b) => (b.kind === "figure" || b.kind === "table") && b.caption,
+          )
+          .map((b) => ({
+            page: (b.locations[0]?.pageIndex ?? 0) + 1,
+            caption: b.caption!,
+          }))
+  )
     .slice(0, 6)
-    .map(
-      (b) =>
-        `- [p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.caption!.slice(0, 160)}`,
-    );
+    .map((item) => `- [p.${item.page}] ${item.caption.slice(0, 160)}`);
   const highlights = annotations
     .filter((a) => a.text?.trim() || a.comment?.trim())
     .slice(0, 8)
@@ -82,13 +112,12 @@ export async function polishMeetingOutlineWithAI(
   signal: AbortSignal,
 ): Promise<string> {
   const localDraft = buildLocalMeetingOutline(doc, annotations, paperTitle);
-  const excerpts = doc.blocks
-    .slice(0, 35)
-    .map(
-      (b) =>
-        `[p.${(b.locations[0]?.pageIndex ?? 0) + 1}] ${b.quote.slice(0, 260)}`,
-    )
-    .join("\n");
+  const excerpts = formatSampledExcerpts(
+    sampleDocumentExcerpts(doc, {
+      maxBlocks: 44,
+      maxCharsPerBlock: 280,
+    }),
+  );
   const prompt = buildMeetingOutlinePrompt(localDraft, excerpts);
 
   const res = await runIsolatedTask({
