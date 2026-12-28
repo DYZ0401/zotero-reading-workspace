@@ -22,9 +22,10 @@ import {
   assertNeverConversationSystem,
   isRuntimeConversationSystem,
 } from "../../../core/conversations/conversationSystems";
-import type {
-  ModelProviderAuthMode,
-  RuntimeModelEntry,
+import {
+  groupModelChoices,
+  type ModelProviderAuthMode,
+  type RuntimeModelEntry,
 } from "../../../utils/modelProviders";
 import type { ProviderProtocol } from "../../../utils/providerProtocol";
 
@@ -35,8 +36,10 @@ export type InlineAskModelRuleInput = {
   sidebarEntry: RuntimeModelEntry | null;
   /** Every configured model entry, in settings order. */
   entries: RuntimeModelEntry[];
+  /** Also finds an entry the settings hide or have not listed yet. */
+  lookupEntry: (entryId: string) => RuntimeModelEntry | null;
   codexDirect: {
-    /** A Codex Direct provider group with at least one model exists. */
+    /** A Codex Direct provider group exists. */
     configured: boolean;
     /** The Codex app-server runtime model the sidebar selected. */
     runtimeModel: string;
@@ -91,7 +94,12 @@ function fromEntry(
 function firstApiTarget(
   entries: RuntimeModelEntry[],
 ): InlineAskModelTarget | null {
-  const first = entries.find((entry) => isInlineAskApiEntry(entry));
+  const offered = entries.filter(isInlineAskApiEntry);
+  // The user's own row of the first provider before a model it merely lists.
+  const first =
+    offered.find(
+      (entry) => entry.saved && entry.groupId === offered[0].groupId,
+    ) || offered[0];
   return first ? fromEntry(first, "first_api") : null;
 }
 
@@ -136,7 +144,7 @@ export function resolveInlineAskModelTarget(
 ): InlineAskModelTarget | null {
   const chosenId = input.chosenEntryId?.trim();
   if (chosenId) {
-    const chosen = input.entries.find((entry) => entry.entryId === chosenId);
+    const chosen = input.lookupEntry(chosenId);
     if (isInlineAskApiEntry(chosen)) return fromEntry(chosen, "inline_choice");
   }
   const sidebar = input.sidebarEntry;
@@ -165,46 +173,6 @@ export function resolveInlineAskModelTarget(
   }
   if (isInlineAskApiEntry(sidebar)) return fromEntry(sidebar, "sidebar");
   return firstApiTarget(input.entries);
-}
-
-export type InlineAskModelMenuOption = {
-  entryId: string;
-  label: string;
-  title: string;
-  selected: boolean;
-};
-
-export type InlineAskModelMenuGroup = {
-  label: string;
-  options: InlineAskModelMenuOption[];
-};
-
-/**
- * The card's model menu: every API model entry, grouped by provider in
- * settings order; `selectedEntryId` (the entry in use) is marked.
- */
-export function buildInlineAskModelMenu(
-  entries: readonly RuntimeModelEntry[],
-  selectedEntryId: string | undefined,
-): InlineAskModelMenuGroup[] {
-  const groups: InlineAskModelMenuGroup[] = [];
-  const byGroupId = new Map<string, InlineAskModelMenuGroup>();
-  for (const entry of entries) {
-    if (!isInlineAskApiEntry(entry)) continue;
-    let group = byGroupId.get(entry.groupId);
-    if (!group) {
-      group = { label: entry.providerLabel, options: [] };
-      byGroupId.set(entry.groupId, group);
-      groups.push(group);
-    }
-    group.options.push({
-      entryId: entry.entryId,
-      label: entry.displayModelLabel || entry.model,
-      title: `${entry.providerLabel} · ${entry.model}`,
-      selected: Boolean(selectedEntryId) && entry.entryId === selectedEntryId,
-    });
-  }
-  return groups;
 }
 
 /**

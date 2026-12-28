@@ -2,7 +2,7 @@
 
 > 开发红线见 [AGENTS.md](./AGENTS.md)；用户操作指南见 [USER_GUIDE.md](./USER_GUIDE.md)；当前状态见 [WORKSPACE_STATUS.md](./WORKSPACE_STATUS.md)；历史变更见 [CHANGELOG.md](./CHANGELOG.md)。
 
-基于 `llm-for-zotero` 固定基线 `3.9.23`（`61f92e6f733d2aaf806461e763679e7371cfc7bc`）深度定制，保留原插件 ID、设置和会话，采用独立手动更新通道，支持 Ubuntu、macOS 与 Windows 下的 Zotero 10。
+基于 `llm-for-zotero` 固定基线 `3.9.25`（`6a124469495c67b44759cdc14da7572588e2d59c`）深度定制，保留原插件 ID、设置和会话，采用独立手动更新通道，支持 Ubuntu、macOS 与 Windows 下的 Zotero 10。
 
 ## 1. 阅读架构与数据流
 
@@ -44,7 +44,7 @@
 
 主项目及定制代码遵守 **AGPL-3.0-or-later**，保留原有版权与第三方声明：
 
-- [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)：Agent、会话、MinerU 与检索基线（`61f92e6`）。
+- [llm-for-zotero](https://github.com/yilewang/llm-for-zotero)：Agent、会话、MinerU 与检索基线（`6a124469`）。
 - [Zotero Reader](https://github.com/zotero/zotero)：原生 PDF、标注、笔记、同步与存储。
 - [Bilingual Reader (`zbr`)](https://github.com/isCopyman/zotero-bilingual-reader/tree/514eba21ab610365e3fc78a968df1f3b8a1c6ea26)：复用 SDT 文档模型、分句、文字几何与对齐模块（`src/readingWorkspace/vendor/zbr`，MIT 许可随包保留于 `content/reading-workspace/licenses/zbr-MIT.txt`）。
 - [Better Notes](https://github.com/windingwind/zotero-better-notes)、[Zotero PDF2zh](https://github.com/guaguastandup/zotero-pdf2zh)、[Translate for Zotero](https://github.com/windingwind/zotero-pdf-translate)、[Mktero](https://github.com/tenglvjun/mktero)、[NeoRead](https://github.com/cynicalight/NeoRead)、[Pandoc](https://github.com/jgm/pandoc) 与 [KaTeX](https://katex.org/)。

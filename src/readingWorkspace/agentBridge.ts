@@ -266,7 +266,10 @@ export class EmbeddedAgent {
         contextItemId: reader.itemID,
       },
     });
-    if (result.outcome === "invalid-target" || result.outcome === "not-added")
+    if (
+      result.outcome === "invalid-target" ||
+      result.outcome === "no-selection"
+    )
       throw new Error("未能加入当前选段，请检查对话的论文范围。");
     this.body.querySelector<HTMLTextAreaElement>("#llm-input")?.focus();
   }

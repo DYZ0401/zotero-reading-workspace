@@ -3,6 +3,7 @@ import {
   applyTaskDocumentCitations,
   applyTaskOutsideEvent,
   applyTaskPaperUpdate,
+  setTaskReading,
   beginTaskRun,
   completeTaskRun,
   endTaskRun,
@@ -56,6 +57,12 @@ import {
   restoreRetryUserSnapshot,
   takeRetryUserSnapshot,
 } from "../retryUserSnapshot";
+import { t } from "../../../utils/i18n";
+import {
+  failedAnswerStatus,
+  footerStatusForAgentEvent,
+  preparingStatus,
+} from "../footerStatus";
 import {
   isGenericAgentStatusText,
   renderPendingActionCard,
@@ -137,7 +144,6 @@ import {
   type BuildAgentRuntimeRequestParams,
   type EffectiveRequestConfig,
 } from "../requestContext";
-import type { UsageStats } from "../../../shared/llm";
 import type { ReasoningConfig as LLMReasoningConfig } from "../../../utils/llmClient";
 import type { ChatMessage } from "../../../utils/llmClient";
 import type { StoredChatMessage } from "../../../utils/chatStore";
@@ -148,7 +154,6 @@ import {
   isRuntimeProviderLabel,
   sendsLocalPdfFiles,
 } from "../../../core/conversations/conversationSystems";
-import { recordContextCacheTelemetry } from "../../../contextCache/manager";
 import {
   buildSelectedTextQuoteCitations,
   extractQuoteCitationsFromToolContent,
@@ -159,62 +164,6 @@ import { synthesizeSelectedTextContexts } from "../../../services/context/normal
 import { resolveSelectedTextAnchors } from "../selectedTextAnchors";
 import { getPanelHandle } from "../panelHandle";
 import { flushPendingChatRender } from "../progressiveChatRender";
-
-function readUsageNumber(record: Record<string, unknown>, key: string): number {
-  const value = record[key];
-  return typeof value === "number" && Number.isFinite(value)
-    ? Math.max(0, value)
-    : 0;
-}
-
-function normalizeAgentUsageForCacheTelemetry(
-  event: Extract<AgentEvent, { type: "usage" }>,
-): UsageStats {
-  const record = event as unknown as Record<string, unknown>;
-  const promptTokens =
-    readUsageNumber(record, "promptTokens") ||
-    readUsageNumber(record, "inputTokens") ||
-    readUsageNumber(record, "contextTokens");
-  const completionTokens =
-    readUsageNumber(record, "completionTokens") ||
-    readUsageNumber(record, "outputTokens");
-  const totalTokens =
-    readUsageNumber(record, "totalTokens") || promptTokens + completionTokens;
-  return {
-    promptTokens,
-    completionTokens,
-    totalTokens,
-    cacheReadTokens:
-      typeof record.cacheReadTokens === "number"
-        ? Math.max(0, record.cacheReadTokens)
-        : undefined,
-    cacheWriteTokens:
-      typeof record.cacheWriteTokens === "number"
-        ? Math.max(0, record.cacheWriteTokens)
-        : undefined,
-    cacheMissTokens:
-      typeof record.cacheMissTokens === "number"
-        ? Math.max(0, record.cacheMissTokens)
-        : undefined,
-    cacheHitRatio:
-      typeof record.cacheHitRatio === "number"
-        ? Math.max(0, Math.min(1, record.cacheHitRatio))
-        : undefined,
-    cacheProvider:
-      typeof record.cacheProvider === "string"
-        ? record.cacheProvider
-        : undefined,
-    contextTokens:
-      typeof record.contextTokens === "number"
-        ? Math.max(0, record.contextTokens)
-        : undefined,
-    contextWindow:
-      typeof record.contextWindow === "number"
-        ? Math.max(0, record.contextWindow)
-        : undefined,
-    contextWindowIsAuthoritative: record.contextWindowIsAuthoritative === true,
-  };
-}
 
 function shouldSyncVisibleRollbackText(message: Message): boolean {
   return (
@@ -355,6 +304,9 @@ export function createAgentTurnEventHandler(
         }
         return;
       }
+      case "reading":
+        setTaskReading(conversationKey, runId, effect.callId, effect.itemIds);
+        return;
       case "answering":
         markTaskAnswering(conversationKey, runId);
         return;
@@ -406,10 +358,6 @@ export function createAgentTurnEventHandler(
         break;
       case "usage": {
         const usageEvent = event as Extract<AgentEvent, { type: "usage" }>;
-        recordContextCacheTelemetry(
-          runtimeRequest.contextCache,
-          normalizeAgentUsageForCacheTelemetry(usageEvent),
-        );
         if (ui.tokenUsageEl) {
           const previous = deps.getContextUsageSnapshot?.(conversationKey);
           const usageRecord = usageEvent as unknown as Record<string, unknown>;
@@ -553,10 +501,12 @@ export function createAgentTurnEventHandler(
             createdAt: Date.now(),
           });
         }
-        setStatusSafely(
-          isGenericAgentStatusText(event.text) ? "Working" : event.text,
-          "sending",
-        );
+        if (isGenericAgentStatusText(event.text)) {
+          setStatusSafely("Working", "sending");
+        } else {
+          const footer = footerStatusForAgentEvent(event.text);
+          if (footer) setStatusSafely(footer.text, footer.variant);
+        }
         if (isCompactingStatus) {
           assistantMessage.pendingAgentTraceEvents = undefined;
         }
@@ -590,13 +540,25 @@ export function createAgentTurnEventHandler(
       case "confirmation_required":
         // The run waits on the user's decision until the card resolves.
         applyTaskProgress(event);
-        showInlineConfirmationCard(body, ui, event.requestId, event.action);
+        showInlineConfirmationCard(
+          body,
+          ui,
+          event.requestId,
+          event.action,
+          assistantMessage.quoteCitations,
+        );
         queueRefresh();
         body.ownerDocument?.defaultView?.setTimeout(() => {
           if (settledConfirmationIds.has(event.requestId)) return;
-          showInlineConfirmationCard(body, ui, event.requestId, event.action);
+          showInlineConfirmationCard(
+            body,
+            ui,
+            event.requestId,
+            event.action,
+            assistantMessage.quoteCitations,
+          );
         }, 90);
-        setStatusSafely("Approval required", "sending");
+        setStatusSafely(t("Approval needed"), "attention");
         return;
       case "confirmation_resolved":
         applyTaskProgress(event);
@@ -637,6 +599,10 @@ export function createAgentTurnEventHandler(
         break;
       case "codex_progress":
         // Claude Code's steps; the trace shows no row for them.
+        applyTaskProgress(event);
+        break;
+      case "tool_progress":
+        // The papers a running call is on, for Task progress's paper map.
         applyTaskProgress(event);
         break;
       case "message_rollback":
@@ -1036,7 +1002,7 @@ async function handleAgentTurnFailure(ctx: {
     restorePreviousAssistant();
     await restorePairedUser?.();
     refreshChatSafely();
-    setStatusSafely(`Error: ${userFacingError.slice(0, 40)}`, "error");
+    setStatusSafely(failedAnswerStatus(userFacingError, false), "error");
     return;
   }
   assistantMessage.text = outcome.text;
@@ -1049,7 +1015,10 @@ async function handleAgentTurnFailure(ctx: {
     await persistAssistantOnce();
     refreshChatSafely();
   } finally {
-    setStatusSafely(`Error: ${userFacingError.slice(0, 40)}`, "error");
+    setStatusSafely(
+      failedAnswerStatus(userFacingError, !finalText && !outcome.interrupted),
+      "error",
+    );
   }
 }
 
@@ -1106,7 +1075,7 @@ type PanelRequestUIShape = {
   tokenUsageEl: HTMLElement | null;
 };
 
-type StatusKind = "ready" | "sending" | "error" | "warning";
+type StatusKind = "ready" | "sending" | "attention" | "error" | "warning";
 
 type PanelUpdateHelpers = {
   refreshChatSafely: () => void;
@@ -1146,6 +1115,7 @@ function showInlineConfirmationCard(
   ui: PanelRequestUIShape,
   requestId: string,
   action: AgentPendingAction,
+  quoteCitations?: QuoteCitation[],
 ): void {
   const chatBox = ui.chatBox;
   const ownerDoc = body.ownerDocument;
@@ -1160,7 +1130,9 @@ function showInlineConfirmationCard(
   const wrapper = ownerDoc.createElement("div");
   wrapper.className = "llm-action-inline-card llm-action-inline-card-review";
   wrapper.dataset.requestId = requestId;
-  wrapper.appendChild(renderPendingActionCard(ownerDoc, { requestId, action }));
+  wrapper.appendChild(
+    renderPendingActionCard(ownerDoc, { requestId, action, quoteCitations }),
+  );
   chatBox.appendChild(wrapper);
   scheduleChatContentScroll(chatBox);
   syncInlineActionCardState(body, ui);
@@ -1650,7 +1622,7 @@ export async function sendAgentTurn(
       return;
     }
   }
-  deps.setRequestUIBusy(body, ui, conversationKey, "Preparing agent...");
+  deps.setRequestUIBusy(body, ui, conversationKey, preparingStatus());
   if (ui.inputBox) ui.inputBox.disabled = true;
 
   const selectedTextContextsForMessage = synthesizeSelectedTextContexts({
@@ -1865,10 +1837,7 @@ export async function sendAgentTurn(
     scheduleQueueDrain,
     setStatusSafely,
   });
-  setStatusSafely(
-    "Checking the request against the attached context.",
-    "sending",
-  );
+  setStatusSafely(preparingStatus(), "sending");
   refreshChatSafely();
 
   await deps.ensureConversationLoaded(item);
@@ -2234,12 +2203,7 @@ export async function retryAgentTurn(
       return;
     }
   }
-  deps.setRequestUIBusy(
-    body,
-    ui,
-    initialConversationKey,
-    "Preparing agent retry...",
-  );
+  deps.setRequestUIBusy(body, ui, initialConversationKey, preparingStatus());
   if (ui.inputBox) ui.inputBox.disabled = true;
   try {
     await deps.ensureConversationLoaded(item);

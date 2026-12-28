@@ -2,7 +2,8 @@
  * The turn navigator (the dashes at the chat's left edge) stays on the chat
  * above the floating shortcut chips and composer: its box and its lowest
  * marker end above them, in the standalone window and in the side panel,
- * in the light and the dark theme.
+ * in the light and the dark theme. Its marks also keep clear space before
+ * the answer text, so they never crowd the text or a quote's bar.
  */
 import { assert } from "chai";
 import type {
@@ -40,6 +41,9 @@ describe("workflow: turn navigator above the composer", function () {
     await api.reset();
   });
 
+  /** Least clear space, in px, between the marks and the answer text. */
+  const MIN_TEXT_GAP = 12;
+
   /** Where the navigator and its lowest marker end, and where the floor starts. */
   function measure(main: HTMLElement) {
     const nav = main.querySelector(".llm-turn-navigator") as HTMLElement;
@@ -50,7 +54,11 @@ describe("workflow: turn navigator above the composer", function () {
     const composer = main.querySelector(
       ":scope > .llm-input-section",
     ) as HTMLElement;
-    const tops = [shortcuts, composer]
+    // An open Task progress block stands in for the shortcuts, right on the
+    // box: the row it replaced keeps its place above it, with nothing in it.
+    const block = main.querySelector("#llm-task-strip") as HTMLElement | null;
+    const blockOpen = Boolean(block) && !block!.hidden;
+    const tops = [blockOpen ? block! : shortcuts, composer]
       .map((node) => node?.getBoundingClientRect())
       .filter((rect) => rect && rect.height > 0)
       .map((rect) => rect!.top);
@@ -66,8 +74,17 @@ describe("workflow: turn navigator above the composer", function () {
           (!viewport ||
             (rect.bottom > viewport.top && rect.top < viewport.bottom)),
       );
+    const dashRight = Math.max(
+      ...(
+        Array.from(
+          main.querySelectorAll(".llm-turn-navigator-dash"),
+        ) as HTMLElement[]
+      ).map((dash) => dash.getBoundingClientRect().right),
+    );
+    const answer = main.querySelector(".llm-bubble.assistant") as HTMLElement;
     return {
       hidden: nav.hidden,
+      textGap: Math.round(answer.getBoundingClientRect().left - dashRight),
       markers: markers.length,
       navBottom: Math.round(nav.getBoundingClientRect().bottom),
       lowestMarker: shown.length
@@ -89,6 +106,11 @@ describe("workflow: turn navigator above the composer", function () {
       place.lowestMarker!,
       place.floorTop,
       `${label}: its lowest marker is above the chips and composer ${JSON.stringify(place)}`,
+    );
+    assert.isAtLeast(
+      place.textGap,
+      MIN_TEXT_GAP,
+      `${label}: the marks keep clear space before the answer text ${JSON.stringify(place)}`,
     );
   }
 
@@ -129,6 +151,58 @@ describe("workflow: turn navigator above the composer", function () {
       "the standalone navigator lists the questions",
     );
     await bothThemes("standalone", main);
+
+    // The column's stretch handles run along its edges, where a wide
+    // column brings the navigator; the navigator's marks stay clickable.
+    try {
+      for (const width of ["", "full"]) {
+        const root = win.document.getElementById(
+          "llmforzotero-standalone-chat-root",
+        ) as HTMLElement;
+        if (width)
+          root.style.setProperty("--llm-standalone-chat-max-width", "100cqw");
+        else root.style.removeProperty("--llm-standalone-chat-max-width");
+        await Zotero.Promise.delay(100);
+        const nav = main().querySelector(".llm-turn-navigator") as HTMLElement;
+        const handle = win.document.querySelector(
+          ".llm-standalone-width-handle-left",
+        ) as HTMLElement;
+        const viewport = nav
+          .querySelector(".llm-turn-navigator-viewport")!
+          .getBoundingClientRect();
+        const shown = (
+          Array.from(
+            nav.querySelectorAll(".llm-turn-navigator-marker"),
+          ) as HTMLElement[]
+        )
+          .map((marker) => marker.getBoundingClientRect())
+          .filter(
+            (rect) =>
+              rect.height > 0 &&
+              rect.top >= viewport.top &&
+              rect.bottom <= viewport.bottom,
+          );
+        assert.isAbove(shown.length, 0, `${width || "default"}: marks show`);
+        const h = handle.getBoundingClientRect();
+        const overlapping = shown.filter(
+          (rect) => rect.right > h.left && rect.left < h.right,
+        );
+        for (const rect of shown) {
+          const hit = win.document.elementFromPoint(
+            rect.left + rect.width / 2,
+            rect.top + rect.height / 2,
+          );
+          assert.isTrue(
+            nav.contains(hit),
+            `${width || "default"}: a mark is not covered by the stretch handle (${overlapping.length} overlap it)`,
+          );
+        }
+      }
+    } finally {
+      win.document
+        .getElementById("llmforzotero-standalone-chat-root")
+        ?.style.removeProperty("--llm-standalone-chat-max-width");
+    }
   });
 
   it("ends above the chips and composer with Task progress shown", async function () {
@@ -169,16 +243,96 @@ describe("workflow: turn navigator above the composer", function () {
       await api.reopenTaskProgressConversation({ surface: "standalone" });
       await until(() => {
         api.flushTaskProgress();
-        const row = main().querySelector("#llm-task-progress") as HTMLElement;
+        // In the window Task progress is a chip that leads the shortcuts.
+        const chip = main().querySelector(
+          "#llm-shortcuts > .llm-task-chip",
+        ) as HTMLElement | null;
         return (
-          Boolean(row) &&
-          !row.hidden &&
+          Boolean(chip) &&
+          chip!.getClientRects().length > 0 &&
           main().querySelectorAll(".llm-turn-navigator-marker").length >= 6 &&
           !(main().querySelector(".llm-turn-navigator") as HTMLElement).hidden
         );
-      }, "the Task progress row and the navigator show");
+      }, "the Task progress chip and the navigator show");
       await bothThemes("standalone with Task progress", main);
     } finally {
+      await collection.eraseTx().catch(() => undefined);
+    }
+  });
+
+  it("ends above the open Task progress block in the side panel", async function () {
+    const fixture = await api.createPaperWithPdfFixture({
+      title: "Navigator floor block paper",
+      pdfTitle: "Navigator floor block paper",
+    });
+    fixtures.push(fixture);
+    const libraryID = Zotero.Libraries.userLibraryID;
+    const collection = new Zotero.Collection();
+    (collection as { libraryID: number }).libraryID = libraryID;
+    collection.name = `Navigator block ${Date.now()}`;
+    await collection.saveTx();
+    const item = Zotero.Items.get(fixture.parentItemId);
+    item.addToCollection(collection.id);
+    await item.saveTx();
+    const panel = await api.renderPanelForItem(fixture.parentItemId);
+    const host = () =>
+      Zotero.getMainWindow().document.querySelector(
+        `[data-workflow-panel-id="${panel.panelId}"]`,
+      ) as HTMLElement;
+    const outer = host().closest("[data-llm-workflow-test]") as HTMLElement;
+    const previous = outer.getAttribute("style");
+    // Wide enough for the navigator to show beside the answers.
+    outer.style.left = "0";
+    outer.style.width = "760px";
+    outer.style.height = "760px";
+    outer.style.zIndex = "99999";
+    try {
+      await api.seedTaskProgressConversation({
+        panelId: panel.panelId,
+        turns: Array.from({ length: 6 }, (_, turn) => ({
+          runId: `nav-block-${Date.now()}-${turn}`,
+          user: {
+            text: `Question ${turn + 1}`,
+            selectedCollectionContexts: [
+              { collectionId: collection.id, name: collection.name, libraryID },
+            ],
+          },
+          answer: PARAGRAPH,
+          events: [{ type: "final", text: PARAGRAPH }] as never,
+        })),
+      });
+      await api.reopenTaskProgressConversation({ panelId: panel.panelId });
+      const main = () => host().querySelector("#llm-main") as HTMLElement;
+      const chip = () =>
+        main().querySelector(
+          "#llm-shortcuts > .llm-task-chip",
+        ) as HTMLElement | null;
+      const block = () =>
+        main().querySelector("#llm-task-strip") as HTMLElement;
+      const blockOpen = () =>
+        Boolean(block()) &&
+        !block().hidden &&
+        block().getBoundingClientRect().height > 40;
+      await until(() => {
+        api.flushTaskProgress();
+        return (
+          (blockOpen() ||
+            (Boolean(chip()) && chip()!.getClientRects().length > 0)) &&
+          main().querySelectorAll(".llm-turn-navigator-marker").length >= 6
+        );
+      }, "Task progress and the navigator's marks show");
+      if ((main().querySelector(".llm-turn-navigator") as HTMLElement).hidden) {
+        // Too narrow for the navigator here: nothing to overlap.
+        this.skip();
+      }
+      if (!blockOpen()) chip()!.click();
+      await until(blockOpen, "the chip opens the block");
+      // The block's opening motion ends before it is measured.
+      await Zotero.Promise.delay(600);
+      await bothThemes("side panel with the Task progress block", main);
+    } finally {
+      if (previous === null) outer.removeAttribute("style");
+      else outer.setAttribute("style", previous);
       await collection.eraseTx().catch(() => undefined);
     }
   });

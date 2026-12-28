@@ -2,6 +2,7 @@ import { fnv1a32, fnv1a32Raw } from "../../utils/fnv1a";
 import {
   paragraphCitationIds,
   normalizeParagraphCitations,
+  splitParagraphCitations,
 } from "./paragraphCitations";
 import type {
   PaperContextRef,
@@ -52,6 +53,10 @@ import {
   quoteTokenSource,
 } from "./quoteTokenIds";
 import { escapeRegExp } from "../../core/values";
+import {
+  protectInlineCode,
+  restoreInlineCode,
+} from "../../webAccess/inlineCode";
 
 export const QUOTE_CITATION_PATTERN = quoteTokenPattern("quote");
 const BLOCKQUOTE_WRAPPED_QUOTE_CITATION_LINE_SOURCE = `^[ \\t]*(?:>[ \\t]*)+${quoteTokenSource("quote")}[ \\t]*$`;
@@ -1700,7 +1705,7 @@ function collectInvalidQuoteCitationIds(value: unknown): Set<string> {
 }
 
 export function mergeQuoteCitations(
-  ...groups: Array<QuoteCitation[] | undefined | null>
+  ...groups: Array<readonly QuoteCitation[] | undefined | null>
 ): QuoteCitation[] {
   const out: QuoteCitation[] = [];
   const byId = new Map<string, QuoteCitation>();
@@ -4545,6 +4550,8 @@ function finalizeSourceBackedQuoteBlock(params: {
 function finalizeQuoteSourceCandidate(params: {
   quoteText: string;
   citationRemainder?: string;
+  /** The block's own citations; a matched quote's card names its source. */
+  citationFooter?: string;
   sourceIndex: QuoteSourceIndex;
   secondarySourceIndex?: QuoteSourceIndex;
   sourceEvidenceComplete: boolean;
@@ -4579,7 +4586,9 @@ function finalizeQuoteSourceCandidate(params: {
       kind: "absent",
       markdown: `${formatPlainQuoteMarkdown(quoteText)}
 >
-> Not a source quote${citationRemainder ? `\n\n${citationRemainder}` : ""}`,
+> Not a source quote${
+        params.citationFooter ? `\n\n${params.citationFooter}` : ""
+      }${citationRemainder ? `\n\n${citationRemainder}` : ""}`,
     };
   }
   return { kind: "defer" };
@@ -4711,15 +4720,24 @@ function resolveAdjacentManualQuoteAnchor(params: {
     : [];
 }
 
+/**
+ * Tidies the "()" and stray commas a removed citation leaves in prose. Code
+ * is shown as written: a fenced script or an inline `update()` keeps its
+ * "()", or the code it shows no longer runs.
+ */
 function cleanupEmptyCitationParentheticals(markdown: string): string {
   if (!markdown) return markdown;
-  return markdown
-    .replace(/[ \t]*\(\s*\)[ \t]*,?/g, (match) =>
-      match.includes(",") ? "," : "",
-    )
-    .replace(/[ \t]+,/g, ",")
-    .replace(/,\s*,/g, ",")
-    .replace(/\n{3,}/g, "\n\n");
+  return transformMarkdownOutsideFencedCode(markdown, (segment) => {
+    const { text, spans } = protectInlineCode(segment);
+    const prose = text
+      .replace(/[ \t]*\(\s*\)[ \t]*,?/g, (match) =>
+        match.includes(",") ? "," : "",
+      )
+      .replace(/[ \t]+,/g, ",")
+      .replace(/,\s*,/g, ",")
+      .replace(/\n{3,}/g, "\n\n");
+    return restoreInlineCode(prose, spans);
+  });
 }
 
 export type AssistantQuoteCitationFinalizationParams = {
@@ -4788,7 +4806,9 @@ export function collectDisplayedQuoteVerificationRequests(params: {
       quoteTexts.push(structuredBinding.quoteText);
     } else {
       const candidate = parseSourceBackedBlockquoteCandidate({
-        quoteLines,
+        quoteLines: splitParagraphCitations(quoteLines.join("\n")).words.split(
+          "\n",
+        ),
         markdownLines: lines,
         followingLineStartIndex: index,
       });
@@ -5025,8 +5045,13 @@ function* finalizeAssistantQuoteCitationSteps(
       index -= 1;
       continue;
     }
+    // The displayed answer's review compares the quoted words alone. A quote
+    // that is not from the source keeps its citations below it.
+    const cited = params.quoteSourceReview
+      ? splitParagraphCitations(quoteLines.join("\n"))
+      : { words: quoteLines.join("\n"), footer: "" };
     const candidate = parseSourceBackedBlockquoteCandidate({
-      quoteLines,
+      quoteLines: cited.words.split("\n"),
       markdownLines: lines,
       followingLineStartIndex: index,
     });
@@ -5090,6 +5115,7 @@ function* finalizeAssistantQuoteCitationSteps(
         const finalized = finalizeQuoteSourceCandidate({
           quoteText,
           citationRemainder: candidate.citationRemainder,
+          citationFooter: cited.footer,
           sourceIndex: finalizedSourceIndex,
           secondarySourceIndex: sourceIndex,
           sourceEvidenceComplete:
@@ -5150,6 +5176,7 @@ function* finalizeAssistantQuoteCitationSteps(
     if (params.quoteSourceReview) {
       const finalized = finalizeQuoteSourceCandidate({
         quoteText,
+        citationFooter: cited.footer,
         sourceIndex: finalizedSourceIndex,
         secondarySourceIndex: sourceIndex,
         sourceEvidenceComplete: params.quoteSourceReview.sourceEvidenceComplete,

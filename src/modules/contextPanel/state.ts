@@ -98,11 +98,6 @@ export function clearSelectedReasoningForSurface(
 export const selectedRuntimeModeCache = new Map<number, ChatRuntimeMode>();
 
 export const shortcutTextCache = new Map<string, string>();
-export const shortcutMoveModeState = new WeakMap<Element, boolean>();
-export const shortcutRenderItemState = new WeakMap<
-  Element,
-  Zotero.Item | null | undefined
->();
 export const activeContextPanels = new Map<Element, () => Zotero.Item | null>();
 /** Raw Zotero item (from onRender) per body — used to recover the original
  *  paper item when clearing a global lock. */
@@ -118,7 +113,6 @@ export function unregisterContextPanel(body: Element): void {
   activeContextPanelRawItems.delete(body);
   activeContextPanelStateSync.delete(body);
 }
-export const shortcutEscapeListenerAttached = new WeakSet<Document>();
 export let readerContextPanelRegistered = false;
 export function setReaderContextPanelRegistered(value: boolean) {
   readerContextPanelRegistered = value;
@@ -405,7 +399,7 @@ export function clearConversationOwnedRuntimeState(
   // is not run; releasing the references is enough.
   releaseInlineEditsForConversation(key);
 }
-export let panelFontScalePercent = 120; // FONT_SCALE_DEFAULT_PERCENT — overwritten by initFontScale()
+export let panelFontScalePercent = 130; // FONT_SCALE_DEFAULT_PERCENT — overwritten by initFontScale()
 export function setPanelFontScalePercent(value: number) {
   panelFontScalePercent = value;
   // Lazy-import to avoid circular dependency (prefHelpers imports from state).
@@ -620,6 +614,17 @@ export const selectedCollectionContextCache = new Map<
   CollectionContextRef[]
 >();
 export const selectedTagContextCache = new Map<number, TagContextRef[]>();
+/** A paper taken out of the context bar, for "Undo" (scopeRemovals.ts). */
+export type RemovedPaperContext = {
+  paper: PaperContextRef;
+  /** Its place in the context bar. */
+  index: number;
+  sendMode?: PaperContextSendMode;
+};
+export const removedPaperContextCache = new Map<
+  number,
+  Map<number, RemovedPaperContext[]>
+>();
 export const attachedConversationCache = new Map<
   number,
   AttachedConversationRef[]
@@ -767,6 +772,7 @@ export function clearAllState(): void {
   abortControllers.clear();
   autoLockedGlobalConversationKeys.clear();
   selectedTagContextCache.clear();
+  removedPaperContextCache.clear();
   attachedConversationCache.clear();
   webChatIsolatedConversationKeys.clear();
   webChatSessionConversationKeys.clear();

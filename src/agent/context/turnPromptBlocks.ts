@@ -36,11 +36,9 @@ import type { AgentSkill } from "../skills";
 import { getSkillCustomizationNotice } from "../skills/managedBlock";
 import { SKILL_SCOPE_GUARD } from "../skills/scopeGuard";
 import { skillBodyForRuntime } from "../skills/runtimeSections";
-import {
-  isSkillWithheldForEphemeralRequest,
-  SIDE_CHAT_READ_ONLY_INSTRUCTION,
-} from "../skills/sideChatScope";
-import { isEphemeralConversationKey } from "../../shared/conversationKeySpace";
+import { buildEphemeralBackgroundContextBlock } from "../../shared/ephemeralBackgroundContext";
+import { listOpenSideChats } from "../../shared/sideChatSources";
+import { PAST_CHAT_READ_TOOL_NAME } from "../../services/pastConversations/pastConversationText";
 import { renderToolGuidanceLines } from "../tools/guidance";
 import { buildNotesDirectoryConfigSection } from "../../utils/notesDirectoryConfig";
 import { RAW_PDF_TRANSPORT_POLICY_BLOCK } from "./rawPdfTransportPolicy";
@@ -69,7 +67,6 @@ export const TEXT_PROMPT_BLOCK_IDS = [
   "notesFolder",
   "agentFiles",
   "rawPdfPolicy",
-  "sideChatReadOnly",
   "skillInventory",
   "runtimePlatform",
   "modelLimitations",
@@ -79,6 +76,7 @@ export const TEXT_PROMPT_BLOCK_IDS = [
   "customInstructions",
   "userMemory",
   // Per-turn context.
+  "sideChatBackground",
   "libraryOverview",
   "visibleTurnContext",
   "paperFiles",
@@ -90,6 +88,7 @@ export const TEXT_PROMPT_BLOCK_IDS = [
   "coverage",
   "earlierSources",
   "clarifications",
+  "openSideChats",
   "permissionMode",
   "singlePaperHint",
   "workingDirectory",
@@ -105,7 +104,6 @@ export const TEXT_PROMPT_BLOCK_IDS = [
 export const TRANSPORT_PROMPT_BLOCK_IDS = [
   "paperContext",
   "stableResources",
-  "sideChatBackground",
   "continuityNotes",
   "history",
   "pastChats",
@@ -129,12 +127,6 @@ export type SendDelivery = { kind: "send"; placement: BlockPlacement };
 export type TransportDelivery = { kind: "transport"; how: string };
 export type ReplacedDelivery = { kind: "replaced"; by: string };
 export type NotApplicableDelivery = { kind: "notApplicable"; reason: string };
-
-export type BlockDelivery =
-  | SendDelivery
-  | TransportDelivery
-  | ReplacedDelivery
-  | NotApplicableDelivery;
 
 /** A text block may be sent; a transport block may only be carried. */
 type DeliveryFor<Id extends TurnPromptBlockId> = Id extends TextPromptBlockId
@@ -172,7 +164,6 @@ const CLAUDE_CODE_DELIVERY: RuntimePromptDeliveryTable = {
   notesFolder: standing,
   agentFiles: standing,
   rawPdfPolicy: standing,
-  sideChatReadOnly: standing,
   skillInventory: standing,
   runtimePlatform: {
     kind: "replaced",
@@ -196,6 +187,7 @@ const CLAUDE_CODE_DELIVERY: RuntimePromptDeliveryTable = {
   coverage: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   earlierSources: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   clarifications: turn,
+  openSideChats: turn,
   permissionMode: {
     kind: "replaced",
     by: "Claude Code's own permission mode (the panel's permission chip)",
@@ -217,10 +209,8 @@ const CLAUDE_CODE_DELIVERY: RuntimePromptDeliveryTable = {
     kind: "replaced",
     by: "visibleTurnContext and scopeRules, rendered for each turn",
   },
-  sideChatBackground: {
-    kind: "notApplicable",
-    reason: "side chats run on the original agent only",
-  },
+  // The main chat so far changes between a side chat's turns.
+  sideChatBackground: turn,
   continuityNotes: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   history: {
     kind: "transport",
@@ -261,7 +251,6 @@ const ANTIGRAVITY_DELIVERY: RuntimePromptDeliveryTable = {
   // Empty on normal turns; stays per-turn so attaching a raw PDF mid-chat
   // still delivers the raw-PDF policy on an existing session.
   rawPdfPolicy: turn,
-  sideChatReadOnly: standing,
   skillInventory: standing,
   runtimePlatform: {
     kind: "replaced",
@@ -285,6 +274,7 @@ const ANTIGRAVITY_DELIVERY: RuntimePromptDeliveryTable = {
   coverage: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   earlierSources: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   clarifications: turn,
+  openSideChats: turn,
   permissionMode: {
     kind: "replaced",
     by: "the agy session mode (the panel's permission chip)",
@@ -306,10 +296,8 @@ const ANTIGRAVITY_DELIVERY: RuntimePromptDeliveryTable = {
     kind: "replaced",
     by: "visibleTurnContext and scopeRules, rendered for each turn",
   },
-  sideChatBackground: {
-    kind: "notApplicable",
-    reason: "side chats run on the original agent only",
-  },
+  // The main chat so far changes between a side chat's turns.
+  sideChatBackground: turn,
   continuityNotes: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   history: {
     kind: "transport",
@@ -356,10 +344,6 @@ const CODEX_DELIVERY: RuntimePromptDeliveryTable = {
   notesFolder: { kind: "replaced", by: CODEX_MANIFEST },
   agentFiles: { kind: "replaced", by: CODEX_MANIFEST },
   rawPdfPolicy: { kind: "replaced", by: CODEX_MANIFEST },
-  sideChatReadOnly: {
-    kind: "notApplicable",
-    reason: "side chats run on the original agent only",
-  },
   skillInventory: {
     kind: "replaced",
     by: "Codex's native skills (skills/list over the projected skill copies)",
@@ -389,6 +373,7 @@ const CODEX_DELIVERY: RuntimePromptDeliveryTable = {
   coverage: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   earlierSources: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   clarifications: turn,
+  openSideChats: turn,
   permissionMode: {
     kind: "replaced",
     by: "the Codex thread's permission profile (the panel's permission chip)",
@@ -412,8 +397,8 @@ const CODEX_DELIVERY: RuntimePromptDeliveryTable = {
     by: "visibleTurnContext and scopeRules, rendered for each turn",
   },
   sideChatBackground: {
-    kind: "notApplicable",
-    reason: "side chats run on the original agent only",
+    kind: "replaced",
+    by: "the panel's system message, sent as developer instructions",
   },
   continuityNotes: { kind: "replaced", by: RUNTIME_SESSION_MEMORY },
   history: {
@@ -451,11 +436,7 @@ export function renderSkillInventoryBlock(
   return `Installed skill inventory (workflow playbooks for multi-step tasks: notes, comparisons, reviews, imports, figure work; ordinary paper questions need no skill. When one matches and its guidance is not already active, call load_skill with its id): ${JSON.stringify(
     // Manual skills apply only when the user selects them.
     buildSkillInventory(getAllSkills())
-      .filter(
-        (skill) =>
-          skill.activation !== "manual" &&
-          !isSkillWithheldForEphemeralRequest(skill.id, request),
-      )
+      .filter((skill) => skill.activation !== "manual")
       .map(({ id, description }) => ({ id, description })),
   )}`;
 }
@@ -497,7 +478,6 @@ export function renderActiveSkillInstructions(
   const forcedSkillIds = new Set(request.forcedSkillIds || []);
   for (const skill of getAllSkills()) {
     if (!activeSkillIds.has(skill.id)) continue;
-    if (isSkillWithheldForEphemeralRequest(skill.id, request)) continue;
     const body = skillBodyForRuntime(skill.instruction, runtime).trim();
     if (!body) continue;
     blocks.push(
@@ -536,6 +516,27 @@ const EXTERNAL_SINGLE_PAPER_HINT_WITHOUT_TOOLS =
  */
 export const ZOTERO_TOOLS_OFF_NOTICE =
   "Zotero tools are off for this turn: the user has turned off Zotero MCP (Settings > llm-for-zotero > Agent > Zotero MCP), so you have no Zotero tools. You cannot search the Zotero library, load skills, write Zotero notes, or change Zotero items. You can read the turn's papers from the local files listed in this turn's context. When a request needs a Zotero tool, say so and tell the user to turn on Zotero MCP in that setting.";
+
+/**
+ * One line that tells the model a side chat is open beside this chat and how
+ * to read it. The side chat's text is not sent: the model opens it with
+ * past_chat_read when the user refers to it. Without this line a model has
+ * no way to know the side chat exists, and answers from whatever else it
+ * remembers. "" when no side chat with a finished turn is open.
+ */
+export function renderOpenSideChatsBlock(
+  request: Pick<AgentRuntimeRequest, "conversationKey">,
+): string {
+  const open = (listOpenSideChats(request.conversationKey) || []).filter(
+    (chat) => chat.messages.length > 0,
+  );
+  if (!open.length) return "";
+  const subject =
+    open.length === 1
+      ? "A temporary side chat is open beside this chat"
+      : `${open.length} temporary side chats are open beside this chat`;
+  return `${subject}; ${open.length === 1 ? "it is" : "they are"} not part of this conversation. When the user refers to ${open.length === 1 ? "the side chat" : "a side chat"}, read it with ${PAST_CHAT_READ_TOOL_NAME}({ chat: "sidechat" }) before answering; do not answer about it from memory.`;
+}
 
 export function renderClarificationsBlock(
   request: Pick<AgentRuntimeRequest, "clarificationHistory">,
@@ -754,15 +755,13 @@ const TEXT_BLOCK_RENDERERS: Readonly<Record<TextPromptBlockId, BlockRenderer>> =
       rawPdfMode ? "" : agentFilesInstruction,
     rawPdfPolicy: (_system, { rawPdfMode }) =>
       rawPdfMode ? RAW_PDF_TRANSPORT_POLICY_BLOCK : "",
-    sideChatReadOnly: (_system, { request }) =>
-      isEphemeralConversationKey(request.conversationKey)
-        ? SIDE_CHAT_READ_ONLY_INSTRUCTION
-        : "",
     // Skills are loaded with load_skill, a Zotero tool.
     skillInventory: (_system, { request, zoteroTools }) =>
       zoteroTools ? renderSkillInventoryBlock(request) : "",
     runtimePlatform: unrendered,
     modelLimitations: unrendered,
+    sideChatBackground: (_system, { request }) =>
+      buildEphemeralBackgroundContextBlock(request.conversationKey),
     libraryOverview: unrendered,
     visibleTurnContext: (_system, { request, zoteroTools }) =>
       buildVisibleTurnContextBlock(request, { libraryTools: zoteroTools }),
@@ -788,6 +787,9 @@ const TEXT_BLOCK_RENDERERS: Readonly<Record<TextPromptBlockId, BlockRenderer>> =
     earlierSources: unrendered,
     clarifications: (_system, { request }) =>
       renderClarificationsBlock(request),
+    // The reader is a Zotero tool: without the tools there is nothing to call.
+    openSideChats: (_system, { request, zoteroTools }) =>
+      zoteroTools ? renderOpenSideChatsBlock(request) : "",
     permissionMode: unrendered,
     singlePaperHint: (_system, { request, zoteroTools }) =>
       !isSinglePaperConversation(request)

@@ -1,6 +1,8 @@
-import { createElement } from "../../../../utils/domHelpers";
+import { createElement, isOnScreen } from "../../../../utils/domHelpers";
 import {
   createHistoryActivityIndicator,
+  bindHistoryOriginCard,
+  createHistoryOriginIcon,
   observeHistoryActivity,
 } from "../../historyActivity";
 import {
@@ -331,6 +333,11 @@ export function createHistorySearchListView(
   const translate: TranslateFn = deps.translate || ((label) => label);
   const log = deps.log || (() => undefined);
   const disposeHistoryActivity = observeHistoryActivity(results);
+  const disposeOriginCard = bindHistoryOriginCard(
+    doc,
+    results,
+    results.parentElement || results,
+  );
 
   let active = false;
   let destroyed = false;
@@ -494,6 +501,8 @@ export function createHistorySearchListView(
           ),
           title,
         );
+        const originIcon = createHistoryOriginIcon(doc, entry, translate);
+        if (originIcon) textWrap.appendChild(originIcon);
         const runtimeLabel = deps.showRuntimeLabel
           ? getHistoryRowRuntimeLabel(entry.system)
           : "";
@@ -761,6 +770,7 @@ export function createHistorySearchListView(
       view.clear();
       destroyed = true;
       disposeHistoryActivity();
+      disposeOriginCard();
       input?.removeEventListener("input", onInput);
       results.removeEventListener("click", onResultsClick);
       results.removeEventListener("keydown", onResultsKeydown);
@@ -979,8 +989,21 @@ export function createHistorySearchPopupController(
     overlay.style.paddingTop = `${Math.round(rect.bottom + 4)}px`;
   };
 
+  // Taken on the document: after a click on a result or on the pop-up itself
+  // the keyboard is no longer in the search box.
+  const onEscape = (event: KeyboardEvent) => {
+    if (event.key !== "Escape" || event.defaultPrevented) return;
+    if (!isOnScreen(overlay)) return;
+    // A dialog over the pop-up closes first.
+    if (doc.querySelector(".llm-modal-overlay")) return;
+    event.preventDefault();
+    event.stopPropagation();
+    controller.close();
+  };
+
   const controller: HistorySearchPopupController = {
     open: (options) => {
+      doc.addEventListener("keydown", onEscape, true);
       placePopup(options?.anchor);
       overlay.style.display = "flex";
       syncThemeClass();
@@ -989,6 +1012,7 @@ export function createHistorySearchPopupController(
       listView.refresh("");
     },
     close: () => {
+      doc.removeEventListener("keydown", onEscape, true);
       overlay.style.display = "none";
       listView.clear();
     },
@@ -1010,12 +1034,6 @@ export function createHistorySearchPopupController(
   closeButton.addEventListener("click", () => controller.close());
   overlay.addEventListener("click", (event: Event) => {
     if (event.target === overlay) controller.close();
-  });
-  input.addEventListener("keydown", (event: Event) => {
-    const keyboardEvent = event as KeyboardEvent;
-    if (keyboardEvent.key !== "Escape") return;
-    keyboardEvent.preventDefault();
-    controller.close();
   });
 
   return controller;

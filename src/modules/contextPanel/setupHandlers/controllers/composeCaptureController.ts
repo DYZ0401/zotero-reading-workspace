@@ -24,7 +24,6 @@ import {
 import {
   isFloatingMenuOpen,
   MODEL_MENU_OPEN_CLASS,
-  REASONING_MENU_OPEN_CLASS,
   RETRY_MODEL_MENU_OPEN_CLASS,
   setFloatingMenuOpen,
 } from "./menuController";
@@ -55,11 +54,10 @@ type ComposeCaptureControllerDeps = {
   slashPdfPageOption: HTMLButtonElement | null;
   slashPdfMultiplePagesOption: HTMLButtonElement | null;
   slashSideChatOption?: HTMLButtonElement | null;
-  /** "/btw": puts the side question chip in the composer. */
+  /** "/btw": opens a new side chat ready to type in. */
   slashSideQuestionOption?: HTMLButtonElement | null;
-  activateSideQuestion?: () => void;
+  openSideChatFromComposer?: () => void;
   modelMenu: HTMLDivElement | null;
-  reasoningMenu: HTMLDivElement | null;
   retryModelMenu: HTMLDivElement | null;
   getItem: () => Zotero.Item | null;
   getConversationKey: (item: Zotero.Item) => number;
@@ -101,7 +99,6 @@ export function attachComposeCaptureController(
     slashSideChatOption,
     slashSideQuestionOption,
     modelMenu,
-    reasoningMenu,
     retryModelMenu,
   } = deps;
 
@@ -130,8 +127,6 @@ export function attachComposeCaptureController(
 
   const closeModelMenu = () =>
     setFloatingMenuOpen(modelMenu, MODEL_MENU_OPEN_CLASS, false);
-  const closeReasoningMenu = () =>
-    setFloatingMenuOpen(reasoningMenu, REASONING_MENU_OPEN_CLASS, false);
   const closeRetryModelMenu = () =>
     setFloatingMenuOpen(retryModelMenu, RETRY_MODEL_MENU_OPEN_CLASS, false);
 
@@ -301,7 +296,7 @@ export function attachComposeCaptureController(
 
       try {
         deps.log("Screenshot: Starting capture selection...");
-        const dataUrl = await captureScreenshotSelection(mainWindow);
+        const dataUrl = (await captureScreenshotSelection(mainWindow))?.dataUrl;
         deps.log(
           "Screenshot: Capture returned:",
           dataUrl ? "image data" : "null",
@@ -388,7 +383,6 @@ export function attachComposeCaptureController(
       }
       closeRetryModelMenu();
       closeModelMenu();
-      closeReasoningMenu();
       deps.closeHistoryNewMenu();
       deps.closeHistoryMenu();
       deps.closeResponseMenu();
@@ -434,7 +428,7 @@ export function attachComposeCaptureController(
       event.stopPropagation();
       deps.consumeActiveActionToken();
       deps.closeSlashMenu();
-      deps.activateSideQuestion?.();
+      deps.openSideChatFromComposer?.();
     });
   }
 

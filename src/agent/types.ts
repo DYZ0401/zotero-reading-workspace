@@ -1,4 +1,5 @@
 import type { ContextCachePlan } from "../contextCache/manager";
+import type { FigureCropRegion } from "../shared/answerFigureRecipes";
 import type { ZoteroTurnMetadataContext } from "../services/zoteroMetadata/types";
 import type {
   ChatMessage,
@@ -276,6 +277,8 @@ export type AgentPendingField =
         id: string;
         label: string;
         description?: string;
+        /** Tags of this exact item when the proposal was prepared. */
+        existingTags?: string[];
         value?: string | string[];
         placeholder?: string;
       }>;
@@ -338,6 +341,8 @@ export type AgentPendingField =
     });
 
 export type AgentPendingAction = {
+  /** Review-only references to passages retrieved in this turn. */
+  sourcePassageIds?: string[];
   /** Stable identity for an expandable discovery card. */
   discovery?: { sessionId: string; revision: number };
   /**
@@ -483,6 +488,11 @@ export type AgentToolProgress = {
   failed: number;
   /** The unit that finished last; absent before the first one. */
   latest?: { title?: string; ok: boolean };
+  /**
+   * The Zotero item ids of the papers being read right now (Task progress
+   * marks them); empty once none is.
+   */
+  reading?: number[];
 };
 
 export type AgentEvent =
@@ -869,6 +879,12 @@ export type AgentSystemMessage = {
   role: "system";
   content: string | AgentModelContentPart[];
   cachePolicy?: "stable-prefix";
+  /**
+   * Source material (preloaded paper text, a side chat's background), not
+   * instructions. A transport whose instruction field is size-limited sends
+   * it as input instead.
+   */
+  sourceData?: true;
 };
 
 export type AgentUserMessage = {
@@ -883,6 +899,12 @@ export type AgentUserMessage = {
     category?: AgentWorkCategory;
     workingDirectory?: string;
   };
+  /**
+   * Marks the model-written summary of the older turns, stored in the
+   * transcript right after the last message it covers
+   * (context/conversationCompaction.ts). Prompts start from the newest one.
+   */
+  compaction?: { createdAt: number; model?: string };
   /**
    * Host state the model should see this turn and never again.
    *
@@ -1231,6 +1253,10 @@ export type AgentToolArtifact =
       pageIndex?: number;
       pageLabel?: string;
       paperContext?: PaperContextRef;
+      /** A figure crop's region of its PDF page (see ExtractedPdfFigure). */
+      crop?: FigureCropRegion;
+      /** A figure crop's source PDF, by content ("sha256:…"). */
+      sourceHash?: string;
     }
   | {
       kind: "file_ref";
@@ -1425,6 +1451,8 @@ export type AgentJournalActionScope = {
 };
 
 export type AgentToolContext = {
+  /** Paper passages the host supplied to this run, never model arguments. */
+  readTurnCitations?: () => readonly QuoteCitation[];
   /** Reuse the running loop's completed actions when reviewing intermediate work. */
   readCurrentTurnActions?: () => import("./authorization/types").ActionReviewInput["currentTurnActions"];
   /** Announce instructions loaded during the current run through its durable trace. */

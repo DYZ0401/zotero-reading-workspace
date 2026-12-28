@@ -31,7 +31,6 @@ import {
   taskTurnIndexFor,
 } from "./taskProgress/store";
 import { flushTaskProgressPanels } from "./taskProgress/panel";
-import { findCurrentTaskProgressSteps } from "./taskProgress/view";
 import { flushPendingChatRender } from "./progressiveChatRender";
 
 /** The run events Task progress rebuilds from; streaming text reads none. */
@@ -70,7 +69,7 @@ export type StreamingReplayResult = {
   inputFrameMs: number[];
   typingFrameMs: number[];
   composerPreserved: boolean;
-  /** Steps block shown in the Task progress drawer while the run works. */
+  /** Steps shown in the Task progress block while the run works. */
   stepsVisibleWhileRunning: boolean;
   /** Floating progress capsules seen anywhere in the document, ever. */
   floatingCapsuleNodes: number;
@@ -237,16 +236,58 @@ export async function exerciseStreamingReplay(
     box.querySelector<HTMLElement>(
       `.llm-message-wrapper[data-message-timestamp="${message.timestamp}"]`,
     )!;
-  // Steps render only in the Task progress drawer; no capsule, ever.
+  // Steps render only in the Task progress block; no capsule, ever.
   const countFloating = () =>
     doc.querySelectorAll(
       ".llm-plan-progress-floating, .llm-plan-container-execution",
     ).length;
   let floatingCapsuleNodes = countFloating();
+  // Where the steps show. In the sidebar: the block above the chat box,
+  // which its first line folds into its chip and the chip opens again. In
+  // the standalone window: the side panel's "To-do" card, which the chip
+  // opens and closes.
+  const strip = body.querySelector<HTMLElement>("#llm-task-strip")!;
+  const inWindow = Boolean(body.closest(".llm-standalone-content"));
+  const sideTab = () =>
+    doc.querySelector<HTMLElement>(".llm-standalone-side-panel-task-progress");
+  const chip = () =>
+    body.querySelector<HTMLElement>("#llm-shortcuts > .llm-task-chip");
+  const trigger = inWindow
+    ? chip()!
+    : strip.querySelector<HTMLButtonElement>(".llm-task-strip-head")!;
+  const blockOpen = () =>
+    inWindow
+      ? (sideTab()?.getBoundingClientRect().width || 0) > 0
+      : !strip.hidden && strip.dataset.leaving !== "true";
+  const head = strip.querySelector<HTMLButtonElement>(".llm-task-strip-head")!;
+  /** Open or close it as a click does, and let its motion end. */
+  const setBlockOpen = async (open: boolean) => {
+    if (blockOpen() !== open) {
+      // In the window the chip opens and closes the side panel. In the
+      // sidebar the chip opens the block, and a click on an empty part of
+      // the block folds it.
+      if (inWindow || open) chip()?.click();
+      else strip.click();
+      for (
+        const deadline = Date.now() + 2000;
+        blockOpen() !== open && Date.now() < deadline;
+      )
+        await Zotero.Promise.delay(20);
+      // The opening and folding motions end before anything is measured.
+      await Zotero.Promise.delay(600);
+    }
+    // In a run the block's first line opens its steps.
+    if (open && !inWindow && head.getAttribute("aria-expanded") === "false") {
+      head.click();
+      await Zotero.Promise.delay(50);
+    }
+    flushTaskProgressPanels();
+  };
+  const stepsHost = () => (inWindow ? sideTab() : strip);
   const findProgress = () =>
-    findCurrentTaskProgressSteps(body)?.querySelector<HTMLElement>(
-      ".llm-task-progress-steps-body",
-    ) ?? null;
+    blockOpen()
+      ? (stepsHost()?.querySelector<HTMLElement>(".llm-task-todo") ?? null)
+      : null;
   const stepsShown = () => {
     flushTaskProgressPanels();
     floatingCapsuleNodes += countFloating();
@@ -259,11 +300,10 @@ export async function exerciseStreamingReplay(
     new win.MouseEvent("mousedown", { bubbles: true, cancelable: true }),
   );
   await Zotero.Promise.delay(100);
-  const trigger = body.querySelector<HTMLButtonElement>("#llm-task-progress")!;
-  trigger.click();
+  await setBlockOpen(true);
   trigger.focus({ preventScroll: true });
   const progress = findProgress()!;
-  const stepsVisibleWhileRunning = Boolean(progress) && !trigger.hidden;
+  const stepsVisibleWhileRunning = Boolean(progress) && blockOpen();
   box.dispatchEvent(
     new win.WheelEvent("wheel", { deltaY: -100, bubbles: true }),
   );
@@ -306,22 +346,17 @@ export async function exerciseStreamingReplay(
     stepsVisibleWhileRunning,
     floatingCapsuleNodes: 0,
   };
-  // Text chunks must do no Task progress work: neither the row nor the
-  // Steps block may change while only reasoning streams.
+  // Text chunks must do no Task progress work: nothing of the block, its
+  // steps included, may change while only reasoning streams.
   const observer = new win.MutationObserver((mutations) => {
     result.progressMutations += mutations.length;
   });
-  for (const target of [
-    findCurrentTaskProgressSteps(body) || trigger,
-    trigger,
-  ]) {
-    observer.observe(target, {
-      childList: true,
-      subtree: true,
-      attributes: true,
-      characterData: true,
-    });
-  }
+  observer.observe(stepsHost() || strip, {
+    childList: true,
+    subtree: true,
+    attributes: true,
+    characterData: true,
+  });
   const query = Zotero.DB.queryAsync;
   Zotero.DB.queryAsync = async function (sql: string, ...args: unknown[]) {
     if (sql.includes(RUN_EVENTS_TABLE)) result.ledgerReadsDuringText++;
@@ -421,15 +456,17 @@ export async function exerciseStreamingReplay(
     )
       .map((node) => node?.textContent || "")
       .join("");
-    result.exactReasoning = displayed.trim() === expected.trim();
+    // Thoughts are drawn as Markdown, so line breaks become paragraphs.
+    const words = (text: string) => text.replace(/\s+/g, "");
+    result.exactReasoning = words(displayed) === words(expected);
     result.flushMsFirst = result.renderMs.slice(0, 5);
     result.flushMsLast = result.renderMs.slice(-5);
     measuring = false;
     observer.disconnect();
     Zotero.DB.queryAsync = query;
     for (const restore of restoreGeometry) restore();
-    // Back to the chat: the overlay collapses and the messages resume.
-    trigger.click();
+    // Back to the chat: the block folds into its chip.
+    await setBlockOpen(false);
     requestChatScrollFollowBottom(body, item, box);
     const nextFrame = () =>
       new Promise<void>((resolve) =>
@@ -451,9 +488,6 @@ export async function exerciseStreamingReplay(
         box.scrollHeight - box.clientHeight - box.scrollTop,
       );
     }
-    const task = progress?.querySelector(
-      ".llm-plan-task-list",
-    )?.firstElementChild;
     const changed: ExecutionCheckpoint = {
       ...checkpoint,
       updatedAt: 2,
@@ -462,24 +496,20 @@ export async function exerciseStreamingReplay(
         outcome("coverage", "Checking corpus coverage", "pending"),
       ],
     };
-    // A started answer folds the drawer, and a folded drawer is not repainted
-    // (the steps live in its question sections): open it again, so the update
-    // lands in the block that shows, which must stay the same element.
-    if (trigger.getAttribute("aria-expanded") !== "true") trigger.click();
+    // The update lands in the open block, whose step list stays the same
+    // element.
+    await setBlockOpen(true);
     await handle({ type: "execution_checkpoint", checkpoint: changed });
     stepsShown();
     result.progressUpdatePreserved =
       Boolean(progress) &&
       findProgress() === progress &&
-      body.querySelector("#llm-task-progress") === trigger &&
-      progress.querySelector(".llm-plan-task-list")?.firstElementChild ===
-        task &&
       Boolean(progress.textContent?.includes("Checking corpus coverage"));
-    // A step that arrives while the drawer is closed must show at once when
-    // the drawer opens again.
-    if (trigger.getAttribute("aria-expanded") === "true") trigger.click();
+    // A step that arrives while the block is folded must show at once when
+    // the block opens again.
+    await setBlockOpen(false);
     await nextFrame();
-    const closedFirst = trigger.getAttribute("aria-expanded") !== "true";
+    const closedFirst = !blockOpen();
     await handle({
       type: "execution_checkpoint",
       checkpoint: {
@@ -491,9 +521,9 @@ export async function exerciseStreamingReplay(
         ],
       },
     });
-    trigger.click();
+    await setBlockOpen(true);
     stepsShown();
-    const closedStepsText = findCurrentTaskProgressSteps(body)?.textContent;
+    const closedStepsText = findProgress()?.textContent;
     result.closedUpdateShownOnOpen =
       closedFirst &&
       Boolean(closedStepsText?.includes("Ranking closed drawer papers"));
@@ -1038,4 +1068,147 @@ export async function startTaskProgressReplay(
       }
     },
   };
+}
+
+export type StreamFrameTiming = {
+  /** Gaps between painted frames while the text streamed, in ms. */
+  frameGapsMs: number[];
+  /** Main-thread time of each frame's work, estimated from a posted task. */
+  busyMs: number[];
+  /** Word spans in the message when the stream was half way, and at its end. */
+  spansMidway: number;
+  spansAtEnd: number;
+  /** Distance to the bottom after the stream came to rest. */
+  bottomGap: number;
+  /**
+   * Real mouse, trackpad or keyboard input that reached the chat while it
+   * streamed. The test window is on the screen of whoever uses the computer,
+   * and a reader's scroll rightly stops the chat following the answer.
+   */
+  readerInputs: number;
+  answerExact: boolean;
+};
+
+/** Streams a long, realistic turn at a live pace while the chat follows it. */
+export async function measureStreamFrames(
+  panel: { body: HTMLElement; item: Zotero.Item },
+  input: { flushes: number; charsPerFlush: number; intervalMs: number },
+): Promise<StreamFrameTiming> {
+  const { body, item } = panel;
+  const win = body.ownerDocument.defaultView!;
+  const box = body.querySelector<HTMLDivElement>("#llm-chat-box")!;
+  const key = getConversationKey(item);
+  const runId = `stream-frames-${Date.now()}`;
+  const now = Date.now();
+  const message: Message = {
+    role: "assistant",
+    text: "",
+    timestamp: now + 1,
+    runMode: "agent",
+    agentRunId: runId,
+    streaming: true,
+  };
+  const records: AgentRunEventRecord[] = [];
+  const push = (payload: AgentEvent) =>
+    records.push({
+      runId,
+      seq: records.length + 1,
+      eventType: payload.type,
+      payload,
+      createdAt: Date.now(),
+    });
+  const sentence =
+    "The authors followed the same cells while the rats moved from the square room to the round one, and **most fields changed**. ";
+  const source = Array.from({ length: 400 }, (_, n) =>
+    n % 9 === 8
+      ? `\n\n## Part ${n}\n\n- one point\n- another point\n\n`
+      : sentence,
+  ).join("");
+  push({ type: "reasoning", round: 1, details: "Starting. " });
+  agentRunTraceCache.set(runId, records);
+  chatHistory.set(key, [
+    { role: "user", text: "Measure the stream", timestamp: now },
+    message,
+  ]);
+  const requestId = nextRequestId();
+  if (!tryBeginRequest(key, requestId, null))
+    throw new Error("Fixture request is already busy");
+  const helpers = buildAgentEngineDepsForTests(
+    item,
+    "upstream",
+    getConversationWriteGeneration(key),
+  );
+  const ui = helpers.getPanelRequestUI(body);
+  const panelHelpers = helpers.createPanelUpdateHelpers(body, item, key, ui);
+  const spans = () => box.querySelectorAll(".llm-streaming-word").length;
+  const result: StreamFrameTiming = {
+    frameGapsMs: [],
+    busyMs: [],
+    spansMidway: 0,
+    spansAtEnd: 0,
+    bottomGap: 0,
+    readerInputs: 0,
+    answerExact: false,
+  };
+  const inputTypes = ["wheel", "pointerdown", "keydown", "touchstart"];
+  const onInput = (event: Event) => {
+    if (event.isTrusted) result.readerInputs += 1;
+  };
+  for (const type of inputTypes) box.addEventListener(type, onInput, true);
+  let sampling = true;
+  let last = win.performance.now();
+  const sample = () => {
+    const start = win.performance.now();
+    result.frameGapsMs.push(start - last);
+    last = start;
+    // Runs after this frame's style, layout and paint.
+    const channel = new win.MessageChannel();
+    channel.port1.onmessage = () =>
+      result.busyMs.push(win.performance.now() - start);
+    channel.port2.postMessage(0);
+    if (sampling) win.requestAnimationFrame(sample);
+  };
+  try {
+    refreshConversationPanels(body, item);
+    requestChatScrollFollowBottom(body, item, box);
+    await Zotero.Promise.delay(300);
+    last = win.performance.now();
+    win.requestAnimationFrame(sample);
+    const thinking = Math.floor(input.flushes / 2);
+    for (let n = 0; n < input.flushes; n++) {
+      if (n < thinking) {
+        const from = (n * input.charsPerFlush) % 8000;
+        push({
+          type: "reasoning",
+          round: 1,
+          details: sentence.repeat(80).slice(from, from + input.charsPerFlush),
+        });
+      } else {
+        message.text = source.slice(
+          0,
+          (n - thinking + 1) * input.charsPerFlush,
+        );
+      }
+      panelHelpers.refreshAssistantMessageSafely(message);
+      await Zotero.Promise.delay(input.intervalMs);
+      if (n === thinking) result.spansMidway = spans();
+    }
+    sampling = false;
+    await Zotero.Promise.delay(1500);
+    result.spansAtEnd = spans();
+    result.bottomGap = box.scrollHeight - box.clientHeight - box.scrollTop;
+    result.answerExact = Boolean(
+      box
+        .querySelector(".llm-assistant-answer")
+        ?.textContent?.includes("The authors followed the same cells while"),
+    );
+    return result;
+  } finally {
+    sampling = false;
+    for (const type of inputTypes) box.removeEventListener(type, onInput, true);
+    finishRequest(key, requestId);
+    message.streaming = false;
+    panelHelpers.refreshChatSafely();
+    agentRunTraceCache.delete(runId);
+  }
 }

@@ -25,7 +25,7 @@ import {
  * network is scripted (a held fake provider).
  *
  * Under test:
- * - the side body resolves to the "side" surface on the API runtime and
+ * - the side body resolves to the "side" surface on the built-in runtime and
  *   shows its ephemeral key;
  * - its request carries the main chat as a labelled background block;
  * - after a completed turn (plain chat, then agent mode), no store holds a
@@ -197,7 +197,8 @@ describe("workflow: the side chat is never saved", function () {
   afterEach(async function () {
     provider.failOpenStreams("workflow case ended");
     await Zotero.Promise.delay(300);
-    for (const key of sideKeys.splice(0)) api.discardSidePanelConversation(key);
+    for (const key of sideKeys.splice(0))
+      await api.discardSidePanelConversation(key);
     for (const fixture of fixtures.splice(0)) {
       await api.cleanupFixture(fixture);
     }
@@ -294,11 +295,11 @@ describe("workflow: the side chat is never saved", function () {
       kind: "global",
     });
     assert.equal(side.surface, "side");
-    // The built-in runtime is Agent; a side chat never offers another one.
+    // The side chat has the composer's runtime badge and menu (#644).
     const diagnostics = await api.getDiagnostics(side.panelId);
-    assert.isFalse(
+    assert.isTrue(
       diagnostics.runtimeBadge?.clickable,
-      "the side chat's runtime badge is a static label",
+      "the side chat's runtime badge opens the runtime menu",
     );
     assert.equal(
       diagnostics.runtimeMode,
@@ -310,8 +311,8 @@ describe("workflow: the side chat is never saved", function () {
     const ANSWER = "side-chat-agent-answer-marker";
     await api.startPanelChatSend(side.panelId, QUESTION);
     const stream = await provider.waitForStream(QUESTION, 20_000);
-    // The model is told the side chat is read-only, and is offered no tool
-    // or skill that changes the library.
+    // The side chat is offered what a main chat is: the tools and skills
+    // that change the library too.
     const requestBody = JSON.parse(stream.requestBody) as {
       messages?: { role: string; content: unknown }[];
       tools?: { function?: { name?: string } }[];
@@ -324,29 +325,19 @@ describe("workflow: the side chat is never saved", function () {
           : JSON.stringify(message.content),
       )
       .join("\n");
-    assert.include(systemText, "temporary side chat, and it is read-only");
-    assert.include(systemText, '"id":"compare-papers"', "read skills stay");
+    assert.notInclude(systemText, "it is read-only");
     for (const skillId of [
+      "compare-papers",
       "write-note",
       "reorganize-library",
       "import-to-library",
     ])
-      assert.notInclude(
-        systemText,
-        `"id":"${skillId}"`,
-        `${skillId} is not offered`,
-      );
+      assert.include(systemText, `"id":"${skillId}"`, `${skillId} is offered`);
     const toolNames = (requestBody.tools || []).map(
       (tool) => tool.function?.name || "",
     );
-    assert.isAbove(toolNames.length, 0, "read tools are offered");
-    for (const name of [
-      "note_write",
-      "apply_tags",
-      "move_to_collection",
-      "run_command",
-    ])
-      assert.notInclude(toolNames, name, `${name} is withheld`);
+    for (const name of ["library_search", "library_update", "library_import"])
+      assert.include(toolNames, name, `${name} is offered`);
     stream.push(ANSWER);
     stream.finish();
     const answer = await waitForAnswer(side.conversationKey, ANSWER);

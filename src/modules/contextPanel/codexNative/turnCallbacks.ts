@@ -30,6 +30,7 @@ import {
 } from "../../../codexAppServer/nativeQuestions";
 import {
   applyTaskPaperUpdate,
+  setTaskReading,
   beginTaskRun,
   completeTaskRun,
   syncTaskAnswerCitations,
@@ -71,6 +72,8 @@ import {
   isConversationWriteGenerationCurrent,
   areConversationWritesFrozen,
 } from "../state";
+import { t } from "../../../utils/i18n";
+import { usingSkillStatus } from "../footerStatus";
 import { setStatus } from "../textUtils";
 import { sanitizeText } from "../../../utils/textSanitization";
 import { renderPendingActionCard } from "../agentTrace/render";
@@ -148,6 +151,7 @@ function showNativeMcpActionCard(
   action: AgentPendingAction,
   signal?: AbortSignal,
   traceOwnsCard = false,
+  quoteCitations?: Message["quoteCitations"],
 ): Promise<AgentConfirmationResolution> {
   return new Promise((resolve) => {
     const cancel = () => {
@@ -223,7 +227,7 @@ function showNativeMcpActionCard(
     wrapper.className = "llm-action-inline-card llm-action-inline-card-review";
     wrapper.dataset.requestId = requestId;
     wrapper.appendChild(
-      renderPendingActionCard(ownerDoc, { requestId, action }),
+      renderPendingActionCard(ownerDoc, { requestId, action, quoteCitations }),
     );
     ui.chatBox.appendChild(wrapper);
     scheduleChatContentScroll(ui.chatBox);
@@ -251,6 +255,7 @@ type CodexNativeApprovalTrace = {
 export async function resolveCodexNativeHostInteractionWithTrace(params: {
   body: Element;
   action: AgentPendingAction;
+  quoteCitations?: Message["quoteCitations"];
   trace?: CodexNativeApprovalTrace | null;
   showActionCard?: typeof showNativeMcpActionCard;
   nextRequestId?: () => string;
@@ -269,6 +274,7 @@ export async function resolveCodexNativeHostInteractionWithTrace(params: {
       params.action,
       undefined,
       Boolean(params.trace?.noteMcpConfirmationRequired),
+      params.quoteCitations,
     );
   } catch (error) {
     params.trace?.noteMcpConfirmationResolved?.(requestId, {
@@ -286,18 +292,13 @@ export async function resolveCodexNativeHostInteractionWithTrace(params: {
 export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
   body: Element;
   request: CodexNativeApprovalRequest;
+  quoteCitations?: Message["quoteCitations"];
   trace?: CodexNativeApprovalTrace | null;
   setStatusSafely: (
     text: string,
     kind: Parameters<typeof setStatus>[2],
   ) => void;
-  showActionCard?: (
-    body: Element,
-    requestId: string,
-    action: AgentPendingAction,
-    signal?: AbortSignal,
-    traceOwnsCard?: boolean,
-  ) => Promise<AgentConfirmationResolution>;
+  showActionCard?: typeof showNativeMcpActionCard;
   nextRequestId?: () => string;
   isCurrent?: () => boolean;
   /** The turn's conversation: its built-in approval cards are withdrawable. */
@@ -373,7 +374,7 @@ export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
             ),
           );
     try {
-      params.setStatusSafely("Codex is waiting for your approval", "sending");
+      params.setStatusSafely(t("Approval needed"), "attention");
       params.trace?.noteMcpConfirmationRequired?.(requestId, action);
       let resolution: AgentConfirmationResolution;
       try {
@@ -383,6 +384,7 @@ export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
           action,
           params.request.signal,
           Boolean(params.trace?.noteMcpConfirmationRequired),
+          params.quoteCitations,
         );
       } finally {
         untrackOpenCard();
@@ -393,6 +395,10 @@ export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
       ) {
         return zoteroMcpToolApprovalResponse({ approved: false });
       }
+      params.setStatusSafely(
+        resolution.approved ? "Approval sent" : "Action denied",
+        "sending",
+      );
       params.trace?.noteMcpConfirmationResolved?.(requestId, resolution);
       return zoteroMcpToolApprovalResponse(resolution);
     } catch (error) {
@@ -445,7 +451,7 @@ export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
           ),
         );
   try {
-    params.setStatusSafely("Codex is waiting for your approval", "sending");
+    params.setStatusSafely(t("Approval needed"), "attention");
     params.trace?.noteMcpConfirmationRequired?.(requestId, action);
     let resolution: AgentConfirmationResolution;
     try {
@@ -470,6 +476,10 @@ export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
     if (params.isCurrent && !params.isCurrent()) {
       return defaultDecision.response;
     }
+    params.setStatusSafely(
+      resolution.approved ? "Approval sent" : "Action denied",
+      "sending",
+    );
     params.trace?.noteMcpConfirmationResolved?.(requestId, resolution);
     return buildCodexNativeApprovalResponseFromResolution(
       params.request,
@@ -493,7 +503,7 @@ export async function resolveCodexNativeApprovalWithOptionalReviewCard(params: {
   }
 }
 
-function formatCodexNativeDiagnosticsStatus(
+function formatCodexNativeDiagnostics(
   diagnostics: CodexNativeDiagnostics,
 ): string {
   const threadId = sanitizeText(diagnostics.threadId || "");
@@ -630,6 +640,14 @@ function buildCodexNativeTurnCallbacks(ctx: {
       case "paper_delta":
         applyTaskPaperUpdate(ctx.conversationKey, effect.delta, runId);
         return;
+      case "reading":
+        setTaskReading(
+          ctx.conversationKey,
+          runId,
+          effect.callId,
+          effect.itemIds,
+        );
+        return;
       case "codex_checklist":
         if (runId) {
           setTaskChecklist(ctx.conversationKey, {
@@ -655,7 +673,7 @@ function buildCodexNativeTurnCallbacks(ctx: {
       if (!isLive()) return;
       flushResponseStream("event");
       codexActivityTrace?.noteSkillActivated(skillId);
-      setStatusSafely(`Codex skill activated: ${skillId}`, "sending");
+      setStatusSafely(usingSkillStatus(skillId), "sending");
     },
     onDelta: (delta) => {
       if (!isLive()) return;
@@ -726,6 +744,13 @@ function buildCodexNativeTurnCallbacks(ctx: {
       codexActivityTrace?.noteMcpToolActivity(event);
       const ledgerUpdate = paperLedgerUpdateFromMcpActivity(event);
       if (ledgerUpdate) applyTaskProgress(ledgerUpdate);
+      // The papers a running call is on, for Task progress's paper map.
+      if (event.phase === "progress")
+        applyTaskProgress({
+          type: "tool_progress",
+          callId: event.requestId,
+          ...event.progress,
+        });
       assistantMessage.quoteCitations = mergeQuoteCitations(
         assistantMessage.quoteCitations,
         event.quoteCitations,
@@ -756,15 +781,14 @@ function buildCodexNativeTurnCallbacks(ctx: {
     onDiagnostics: (diagnostics) => {
       if (!isLive()) return;
       flushResponseStream("event");
-      setStatusSafely(
-        formatCodexNativeDiagnosticsStatus(diagnostics),
-        "sending",
-      );
+      // For bug reports only; the footer keeps its progress text.
+      appLogger.debug(formatCodexNativeDiagnostics(diagnostics));
     },
     onHostInteraction: async (action) => {
       return resolveCodexNativeHostInteractionWithTrace({
         body,
         action,
+        quoteCitations: assistantMessage.quoteCitations,
         trace: codexActivityTrace,
         isCurrent: isLive,
       });
@@ -776,6 +800,7 @@ function buildCodexNativeTurnCallbacks(ctx: {
       return resolveCodexNativeApprovalWithOptionalReviewCard({
         body,
         request,
+        quoteCitations: assistantMessage.quoteCitations,
         trace: codexActivityTrace,
         setStatusSafely,
         isCurrent: () =>

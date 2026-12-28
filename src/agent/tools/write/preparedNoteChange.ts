@@ -1,4 +1,9 @@
-import { noteHtmlMatches, canonicalNoteHtml } from "../../../utils/noteHtml";
+import {
+  canonicalNoteHtml,
+  editorNoteHtml,
+  noteHtmlMatches,
+  noteUndoIdentity,
+} from "../../../utils/noteHtml";
 import {
   mergeNoteCitationItems,
   type NoteCitationItem,
@@ -12,6 +17,7 @@ import {
   appendNoteHtml,
   noteHtmlToModelText,
 } from "../../../services/notes/noteRendering";
+import { storedNoteImages } from "../../../services/notes/noteImages";
 import { invalidateCachedContextText } from "../../../services/paperContent/pdfContext";
 import {
   executeExternalMutation,
@@ -45,23 +51,27 @@ type PreparedNoteChange = {
   mode: "edit" | "append";
   before: RecoveryPayload;
   after: RecoveryPayload;
+  /** For a change that adds pictures: the pictures the note already had. */
+  imageKeys?: string[];
 };
 
 const pending = new Map<number, Promise<unknown>>();
 
 /**
- * The note after an append: the new part joins the note's root, and the works
- * its new chips cite are registered in that root.
+ * The note after an append, as it is stored: the new part joins the note's
+ * root, and the works its new chips cite are registered in that root.
  */
 export function composeNoteAppend(
   base: string,
   next: string,
   citationItems: readonly NoteCitationItem[] = [],
 ): string {
-  return mergeNoteCitationItems(
-    appendNoteHtml(base, next),
-    citationItems.filter((item) =>
-      item.uris.some((uri) => next.includes(encodeURIComponent(uri))),
+  return editorNoteHtml(
+    mergeNoteCitationItems(
+      appendNoteHtml(base, next),
+      citationItems.filter((item) =>
+        item.uris.some((uri) => next.includes(encodeURIComponent(uri))),
+      ),
     ),
   );
 }
@@ -168,6 +178,9 @@ async function execute(
       mode,
       before: await storeRecoveryText(current.html),
       after: await storeRecoveryText(compose(current.html, html)),
+      ...(params.finalizeHtml
+        ? { imageKeys: storedNoteImages(note).map((image) => image.key) }
+        : {}),
     };
   }
   const before = await readRecoveryText(prepared.before);
@@ -205,7 +218,7 @@ async function execute(
         kind: "note_html",
         noteId: note.id,
         canonicalChecksum: await sha256Text(
-          canonicalNoteHtml(verification.html),
+          noteUndoIdentity(verification.html),
         ),
       },
       effect: changed ? ("applied" as const) : ("none" as const),
@@ -281,16 +294,14 @@ async function execute(
         kind: "note_html",
         noteId: note.id,
         payload: prepared.before,
+        ...(prepared.imageKeys ? { imageKeys: prepared.imageKeys } : {}),
       },
       precondition: {
         kind: "note_html",
         noteId: note.id,
         checksum: prepared.before.checksum,
       },
-      reversibility: params.finalizeHtml ? "partial" : "full",
-      reason: params.finalizeHtml
-        ? "Imported image attachments may remain after restoring the original note"
-        : undefined,
+      reversibility: "full",
     },
     execute: write,
     reconcileAfterError: async (): Promise<ExternalMutationOutcome<

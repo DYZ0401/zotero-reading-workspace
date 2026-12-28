@@ -1,10 +1,11 @@
 import { assert } from "chai";
 import type { WorkflowTestApi } from "../src/modules/contextPanel/workflowTestTypes";
+import { clickWithRealMouse, pressRealKey } from "./helpers/realKeys";
 
 /**
  * The chat composer's More ("⋯") button and its Text size menu, in the real
  * item-pane sidebar: the menu steps the panel font scale that Settings and
- * Cmd/Ctrl + - 0 also change, marks the default (120%) and resets to it;
+ * Cmd/Ctrl + - 0 also change, marks the default (130%) and resets to it;
  * the button shows only while the pointer is over it and Send, or while its
  * menu is open, and is the first control the action row hides when it runs
  * short. Under the Text size block, a folded Advanced section changes the
@@ -102,14 +103,14 @@ describe("workflow: composer text size menu", function () {
     await Zotero.Promise.delay(400);
     const row = panel.querySelector(".llm-actions") as HTMLElement;
     const model = panel.querySelector("#llm-model-toggle") as HTMLElement;
-    const slotWidth = (selector: string) =>
-      (panel.querySelector(selector) as HTMLElement).getBoundingClientRect()
-        .width;
     return {
       more: shown(moreButton(panel)),
-      modelFull: !model.classList.contains("llm-model-btn-collapsed"),
-      modelWidth: slotWidth("#llm-model-dropdown"),
-      effortWidth: slotWidth("#llm-reasoning-dropdown"),
+      // "full" (name + effort word), "gauge" (name + gauge) or "icon".
+      modelMode: model.dataset.labelMode || "",
+      modelWidth: (
+        panel.querySelector("#llm-model-dropdown") as HTMLElement
+      ).getBoundingClientRect().width,
+      nameCutOffPx: model.scrollWidth - model.clientWidth,
       overflowPx: row.scrollWidth - row.clientWidth,
     };
   }
@@ -177,8 +178,8 @@ describe("workflow: composer text size menu", function () {
     // Start at the default.
     more.click();
     await until(() => menu(panel), "the Text size menu");
-    if (menuValue(panel) !== "120%") step(panel, "reset");
-    await until(() => menuValue(panel) === "120%", "the default size");
+    if (menuValue(panel) !== "130%") step(panel, "reset");
+    await until(() => menuValue(panel) === "130%", "the default size");
     await until(
       () => win.getComputedStyle(more).opacity === "1",
       "More to show while its menu is open",
@@ -200,10 +201,10 @@ describe("workflow: composer text size menu", function () {
     const menuFontBefore = win.getComputedStyle(menu(panel)!).fontSize;
 
     step(panel, "larger");
-    await until(() => menuValue(panel) === "130%", "one step larger");
-    assert.equal(fontScale(panel), "1.3", "the panel scales");
+    await until(() => menuValue(panel) === "140%", "one step larger");
+    assert.equal(fontScale(panel), "1.4", "the panel scales");
     await until(
-      () => Zotero.Prefs.get(FONT_PREF, true) === 130,
+      () => Zotero.Prefs.get(FONT_PREF, true) === 140,
       "the size to be saved",
     );
     assert.isFalse(reset.disabled);
@@ -220,25 +221,26 @@ describe("workflow: composer text size menu", function () {
     );
 
     // Cmd/Ctrl + in the panel moves the same size, and the open menu shows it.
+    // The platform's own Accel key alone: Cmd+Ctrl+= is another shortcut.
     const input = panel.querySelector("#llm-input") as HTMLElement;
     input.dispatchEvent(
       new win.KeyboardEvent("keydown", {
         key: "=",
         code: "Equal",
-        metaKey: true,
-        ctrlKey: true,
+        metaKey: Boolean(Zotero.isMac),
+        ctrlKey: !Zotero.isMac,
         bubbles: true,
         cancelable: true,
       }),
     );
-    await until(() => menuValue(panel) === "140%", "the shortcut's step");
-    assert.equal(fontScale(panel), "1.4");
+    await until(() => menuValue(panel) === "150%", "the shortcut's step");
+    assert.equal(fontScale(panel), "1.5");
 
     step(panel, "reset");
-    await until(() => menuValue(panel) === "120%", "Reset");
-    assert.equal(fontScale(panel), "1.2");
+    await until(() => menuValue(panel) === "130%", "Reset");
+    assert.equal(fontScale(panel), "1.3");
     await until(
-      () => Zotero.Prefs.get(FONT_PREF, true) === 120,
+      () => Zotero.Prefs.get(FONT_PREF, true) === 130,
       "the default to be saved",
     );
 
@@ -257,6 +259,67 @@ describe("workflow: composer text size menu", function () {
     );
   });
 
+  it("steps the text size from the panel beside a PDF while the library's panel is in the window too", async function () {
+    const library = await openPanel();
+    const reader = (await Zotero.Reader.open(fixture.pdfAttachmentId, {
+      pageIndex: 0,
+    })) as any;
+    const contextPane = win.document.getElementById("zotero-context-pane");
+    const paneWidth = contextPane.style.width;
+    try {
+      await reader._initPromise;
+      win.ZoteroContextPane.collapsed = false;
+      contextPane.style.width = "460px";
+      const panel = await until(
+        () =>
+          (
+            Array.from(
+              win.document.querySelectorAll("#llm-main"),
+            ) as HTMLElement[]
+          ).find(
+            (node) =>
+              node !== library &&
+              node.dataset.handlersInitialized &&
+              node.getBoundingClientRect().width > 300,
+          ),
+        "the chat beside the PDF",
+      );
+      assert.equal(
+        win.document.querySelector("#llm-main"),
+        library,
+        "the library's hidden panel comes first in the window",
+      );
+      // The PDF may take the keyboard again as it loads: click the chat box
+      // until it keeps it, as a person would.
+      await reader._waitForReader?.();
+      const input = panel.querySelector("#llm-input") as HTMLElement;
+      win.focus();
+      let held = false;
+      for (let attempt = 0; attempt < 20 && !held; attempt += 1) {
+        input.scrollIntoView({ block: "center" });
+        clickWithRealMouse(input);
+        await Zotero.Promise.delay(250);
+        held = win.document.activeElement === input;
+      }
+      assert.isTrue(held, "the chat box has the keyboard");
+      const before = Number(fontScale(panel));
+      const mod = Zotero.isMac ? { metaKey: true } : { ctrlKey: true };
+      pressRealKey("=", { code: "Equal", keyCode: 187, ...mod });
+      await until(
+        () => Number(fontScale(panel)) > before,
+        "the zoom key makes the text larger",
+      );
+      pressRealKey("-", { code: "Minus", keyCode: 189, ...mod });
+      await until(
+        () => Number(fontScale(panel)) === before,
+        "the zoom key makes it smaller again",
+      );
+    } finally {
+      contextPane.style.width = paneWidth;
+      win.Zotero_Tabs.close(reader.tabID);
+    }
+  });
+
   it("hides More first when the row runs short, and never next to collapsed labels", async function () {
     const panel = await openPanel();
     const wide = await rowAt(panel, "");
@@ -264,7 +327,7 @@ describe("workflow: composer text size menu", function () {
       wide.more,
       `More shows in a wide row: ${JSON.stringify(wide)}`,
     );
-    assert.isTrue(wide.modelFull);
+    assert.equal(wide.modelMode, "full");
 
     // The row's own overflow (a pixel or two of button borders), with More
     // hidden; More must add none.
@@ -274,16 +337,23 @@ describe("workflow: composer text size menu", function () {
       const state = await rowAt(panel, `${width}px`);
       const label = `${width}px: ${JSON.stringify(state)}`;
       assert.isAtMost(state.overflowPx, reference.overflowPx, `${label} fits`);
+      // The model name is never cut off: it gives way to the gauge first.
+      if (state.modelMode !== "icon")
+        assert.isAtMost(state.nameCutOffPx, 1, `${label} shows the full name`);
       if (state.more) {
-        // Only beside the model and effort at their full width.
+        // Only beside the model button showing its name and effort word.
+        assert.equal(state.modelMode, "full", label);
         assert.closeTo(state.modelWidth, wide.modelWidth, 0.5, label);
-        assert.closeTo(state.effortWidth, wide.effortWidth, 0.5, label);
       } else sawHidden = true;
     }
     assert.isTrue(sawHidden, "a narrow row hides More");
     const narrow = await rowAt(panel, "220px");
     assert.isFalse(narrow.more);
-    assert.isFalse(narrow.modelFull, "the narrowest row shows icons only");
+    assert.equal(
+      narrow.modelMode,
+      "icon",
+      "the narrowest row shows the gauge only",
+    );
 
     const back = await rowAt(panel, "");
     assert.isTrue(back.more, "More comes back when the room does");
@@ -439,6 +509,11 @@ describe("workflow: composer text size menu", function () {
       () => Zotero.Prefs.get(TYPOGRAPHY_PREFS[3], true) === "serif",
       "the font to be saved",
     );
+
+    // In a window that has the keyboard the list really opened, and Escape
+    // would close only the list: let it go first.
+    (dropdown!.querySelector("menupopup") as any)?.hidePopup?.();
+    await until(() => !(dropdown as any).open, "the font list to close");
 
     panel.ownerDocument.dispatchEvent(
       new win.KeyboardEvent("keydown", { key: "Escape", bubbles: true }),

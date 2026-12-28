@@ -1,3 +1,5 @@
+import { getPreviewThemeKey } from "../../utils/previewTheme";
+import { installSourceTheme } from "./standaloneDocumentWindow";
 import { markStandaloneFlatScope } from "./contentChrome";
 import { config } from "../../../package.json";
 import { installStandaloneWindowTitlebar } from "./standaloneWindowTitlebar";
@@ -7,6 +9,14 @@ import { createInlineSvgElement } from "./mermaidSvg";
 import { createSandboxedHtmlFrame } from "./htmlPreviewFrame";
 import { ZOOM_BUTTON_STEP } from "./wheelZoom";
 import { attachFigurePanZoom, inlineSvgNaturalSize } from "./figureViewer";
+import type { FigurePanel } from "../../shared/answerFigureRecipes";
+import { copyTextToClipboard } from "./clipboard";
+import { t } from "../../utils/i18n";
+import {
+  revealLocalPath,
+  revealLocalPathLabel,
+  savedToFolderLabel,
+} from "../../utils/revealLocalPath";
 
 type MermaidThemeKey = "light" | "dark";
 
@@ -26,11 +36,17 @@ export type StandaloneSvgPayload = {
   zoomTargetLabel?: string;
 };
 
+/** What a "Save as HTML" in the page window ended with. */
+export type HtmlSaveResult =
+  | { status: "saved"; path: string }
+  | { status: "cancelled" | "failed" };
+
 export type StandaloneViewerPayload =
   | ({ kind: "svg" } & StandaloneSvgPayload)
   | {
       kind: "image";
       src: string;
+      panels?: FigurePanel[];
       title?: string;
       alt?: string;
       /** Shown as the window title and as a line under the picture. */
@@ -47,11 +63,18 @@ export type StandaloneViewerPayload =
       source: string;
       title?: string;
       themeKey?: MermaidThemeKey;
+      /**
+       * Writes the page to a file the user picks. The dialog opens over the
+       * window whose document it is given. Without it there is no Save button.
+       */
+      saveAsHtml?: (targetDoc: Document) => Promise<HtmlSaveResult>;
     }
   | {
       kind: "markdown";
       markdown: string;
       title?: string;
+      /** Names the content in the toolbar and Close button. */
+      contentLabel?: string;
       themeKey?: MermaidThemeKey;
       /** Draws into the target; it must use the target's own document. */
       renderMarkdown: (target: HTMLElement, markdown: string) => void;
@@ -64,6 +87,9 @@ type ViewerContent = {
   /** Runs once the window is laid out and the stylesheet is in. */
   afterMount?: (css: HTMLLinkElement) => void;
 };
+
+/** How long Copy and Save stay green (or red) after they ran. */
+const ACTION_STATE_RESET_MS = 1600;
 
 const MERMAID_WINDOW_MIN_WIDTH_PX = 640;
 const MERMAID_WINDOW_MIN_HEIGHT_PX = 420;
@@ -96,50 +122,6 @@ function createButton(
   return button;
 }
 
-function syncThemeVariables(sourceDoc: Document, targetDoc: Document): void {
-  const sourceWin = sourceDoc.defaultView;
-  if (!sourceWin) return;
-  const computed = sourceWin.getComputedStyle(sourceDoc.documentElement);
-  if (!computed) return;
-  const vars = [
-    "--fill-primary",
-    "--fill-secondary",
-    "--fill-tertiary",
-    "--stroke-secondary",
-    "--material-background",
-    "--material-sidepane",
-    "--color-accent",
-  ];
-  const decls = vars
-    .map((name) => {
-      const value = computed.getPropertyValue(name).trim();
-      return value ? `${name}: ${value};` : "";
-    })
-    .filter(Boolean)
-    .join("\n  ");
-  if (!decls) return;
-  const style = targetDoc.createElementNS(HTML_NS, "style") as HTMLStyleElement;
-  style.textContent = `:root {\n  ${decls}\n}`;
-  targetDoc.documentElement?.prepend(style);
-}
-
-/** The chat's own theme, for a viewer kind that carries no theme key. */
-function detectThemeKey(sourceDoc: Document): MermaidThemeKey {
-  // The chat window records the theme it copied from Zotero on its root.
-  const standaloneTheme = sourceDoc
-    .getElementById("llmforzotero-standalone-chat-root")
-    ?.getAttribute("data-standalone-theme");
-  if (standaloneTheme === "dark" || standaloneTheme === "light") {
-    return standaloneTheme;
-  }
-  const root = sourceDoc.documentElement;
-  const dark =
-    root?.hasAttribute("lwtheme-brighttext") ||
-    root?.classList.contains("window-is-dark") ||
-    Boolean(sourceDoc.querySelector(".window-is-dark"));
-  return dark ? "dark" : "light";
-}
-
 /**
  * Pan and zoom for the svg and image kinds, the same as the old figure view:
  * wheel or pinch zooms around the pointer, a drag moves, a double click fits.
@@ -151,7 +133,11 @@ function buildZoomContent(
   root: HTMLElement,
   media: HTMLElement | SVGElement,
   zoomTargetLabel: string,
-  extras: { caption?: string; actions?: HTMLElement[] } = {},
+  extras: {
+    caption?: string;
+    actions?: HTMLElement[];
+    panels?: FigurePanel[];
+  } = {},
 ): ViewerContent {
   const zoomOut = createButton(doc, "−", `Zoom out ${zoomTargetLabel}`);
   const zoomIn = createButton(doc, "+", `Zoom in ${zoomTargetLabel}`);
@@ -177,6 +163,7 @@ function buildZoomContent(
   const panZoom = attachFigurePanZoom({
     stage,
     image: media,
+    panels: extras.panels,
     naturalSize: isImage
       ? undefined
       : () => inlineSvgNaturalSize(media as SVGElement),
@@ -202,6 +189,127 @@ function buildZoomContent(
       targetWin.requestAnimationFrame?.(() => panZoom.relayout());
     },
   };
+}
+
+/** A round toolbar button drawn with one of the figure action icons. */
+function createIconButton(
+  doc: Document,
+  iconClass: string,
+  label: string,
+): HTMLButtonElement {
+  const button = doc.createElementNS(HTML_NS, "button") as HTMLButtonElement;
+  button.type = "button";
+  button.className = `llm-generated-image-action ${iconClass}`;
+  button.setAttribute("aria-label", label);
+  return button;
+}
+
+/** Green after it worked, red after it failed, then back to plain. */
+function flashActionState(
+  targetWin: Window,
+  button: HTMLElement,
+  state: "done" | "failed",
+): void {
+  button.dataset.actionState = state;
+  targetWin.setTimeout(() => {
+    delete button.dataset.actionState;
+  }, ACTION_STATE_RESET_MS);
+}
+
+/**
+ * The web page kind: the page itself, with Show code, Copy HTML and Save as
+ * HTML in the toolbar, as in the chat's hover bar. Show code hides the page
+ * without reloading it, so what the page has drawn stays. After a save, the
+ * line at the bottom names the folder and can show the file.
+ */
+function buildHtmlPageContent(
+  doc: Document,
+  targetWin: Window,
+  root: HTMLElement,
+  payload: Extract<StandaloneViewerPayload, { kind: "html" }>,
+  themeKey: MermaidThemeKey,
+): ViewerContent {
+  const frame = createSandboxedHtmlFrame(
+    doc,
+    payload.source,
+    "llm-viewer-window-frame",
+    themeKey,
+  );
+  const code = doc.createElementNS(HTML_NS, "pre") as HTMLPreElement;
+  code.className = "llm-viewer-window-code";
+  code.textContent = payload.source;
+  code.hidden = true;
+  const body = doc.createElementNS(HTML_NS, "div") as HTMLDivElement;
+  body.className = "llm-viewer-window-page";
+  body.append(frame, code);
+
+  const showCode = createIconButton(
+    doc,
+    "llm-viewer-window-action-source",
+    t("Show code"),
+  );
+  const setCodeShown = (shown: boolean) => {
+    code.hidden = !shown;
+    frame.hidden = shown;
+    const label = shown ? t("Hide code") : t("Show code");
+    showCode.setAttribute("aria-label", label);
+    showCode.setAttribute("aria-pressed", shown ? "true" : "false");
+  };
+  setCodeShown(false);
+  showCode.addEventListener("click", () => setCodeShown(code.hidden));
+
+  const copy = createIconButton(
+    doc,
+    "llm-generated-image-action-copy",
+    t("Copy HTML"),
+  );
+  copy.addEventListener("click", () => {
+    void copyTextToClipboard(copy, payload.source).then(
+      () => flashActionState(targetWin, copy, "done"),
+      () => flashActionState(targetWin, copy, "failed"),
+    );
+  });
+
+  const buttons: HTMLElement[] = [showCode, copy];
+  const saveAsHtml = payload.saveAsHtml;
+  if (saveAsHtml) {
+    const save = createIconButton(
+      doc,
+      "llm-generated-image-action-save",
+      t("Save as HTML"),
+    );
+    save.addEventListener("click", () => {
+      save.disabled = true;
+      void saveAsHtml(doc).then((result) => {
+        save.disabled = false;
+        if (result.status === "cancelled") return;
+        flashActionState(
+          targetWin,
+          save,
+          result.status === "saved" ? "done" : "failed",
+        );
+        if (result.status === "saved") showSavedCaption(doc, root, result.path);
+      });
+    });
+    buttons.push(save);
+  }
+  return { buttons, body };
+}
+
+/** "Saved to Downloads · Show in Finder" along the bottom of the window. */
+function showSavedCaption(doc: Document, root: HTMLElement, path: string) {
+  root.querySelector(":scope > .llm-mermaid-window-caption")?.remove();
+  const caption = doc.createElementNS(HTML_NS, "div") as HTMLDivElement;
+  caption.className = "llm-mermaid-window-caption";
+  caption.textContent = `${savedToFolderLabel(path)} · `;
+  const reveal = doc.createElementNS(HTML_NS, "button") as HTMLButtonElement;
+  reveal.type = "button";
+  reveal.className = "llm-mermaid-window-caption-link";
+  reveal.textContent = revealLocalPathLabel();
+  reveal.addEventListener("click", () => void revealLocalPath(path));
+  caption.appendChild(reveal);
+  root.appendChild(caption);
+  root.classList.add("llm-viewer-window-captioned");
 }
 
 function buildViewerContent(
@@ -237,19 +345,17 @@ function buildViewerContent(
     return {
       content: buildZoomContent(doc, targetWin, root, img, "picture", {
         caption: payload.caption,
+        panels: payload.panels,
         actions: Array.from(actionHost.children) as HTMLElement[],
       }),
       label: "picture",
     };
   }
   if (payload.kind === "html") {
-    const frame = createSandboxedHtmlFrame(
-      doc,
-      payload.source,
-      "llm-viewer-window-frame",
-      themeKey,
-    );
-    return { content: { buttons: [], body: frame }, label: "page" };
+    return {
+      content: buildHtmlPageContent(doc, targetWin, root, payload, themeKey),
+      label: "page",
+    };
   }
   const scroller = doc.createElementNS(HTML_NS, "div") as HTMLDivElement;
   scroller.className = "llm-viewer-window-document";
@@ -259,7 +365,10 @@ function buildViewerContent(
   markStandaloneFlatScope(article);
   scroller.appendChild(article);
   payload.renderMarkdown(article, payload.markdown);
-  return { content: { buttons: [], body: scroller }, label: "note" };
+  return {
+    content: { buttons: [], body: scroller },
+    label: payload.contentLabel || "note",
+  };
 }
 
 function initializeStandaloneViewerWindow(
@@ -272,8 +381,7 @@ function initializeStandaloneViewerWindow(
   const root = doc.getElementById(MERMAID_WINDOW_ROOT_ID) as HTMLElement | null;
   if (!root) return false;
 
-  const themeKey =
-    ("themeKey" in payload && payload.themeKey) || detectThemeKey(sourceDoc);
+  const themeKey = payload.themeKey || getPreviewThemeKey(sourceDoc);
   doc.title =
     payload.title ||
     (payload.kind === "image" && payload.caption) ||
@@ -286,13 +394,19 @@ function initializeStandaloneViewerWindow(
     "minheight",
     `${MERMAID_WINDOW_MIN_HEIGHT_PX}`,
   );
-  syncThemeVariables(sourceDoc, doc);
+  installSourceTheme(sourceDoc, doc);
 
   const css = doc.createElementNS(HTML_NS, "link") as HTMLLinkElement;
   css.rel = "stylesheet";
   css.type = "text/css";
   css.href = pluginStylesheetHref("zoteroPane.css");
   doc.documentElement?.appendChild(css);
+  if (payload.kind === "markdown") {
+    const katex = doc.createElementNS(HTML_NS, "link") as HTMLLinkElement;
+    katex.rel = "stylesheet";
+    katex.href = pluginStylesheetHref("vendor/katex/katex.min.css");
+    doc.documentElement?.appendChild(katex);
+  }
 
   root.className = [
     "llm-mermaid-window-root",

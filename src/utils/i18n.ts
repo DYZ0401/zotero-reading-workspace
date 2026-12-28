@@ -13,8 +13,59 @@
 // ── Chinese (Simplified) translation map ────────────────────────────────────
 
 const zhCN: Record<string, string> = {
+  // Models tab: providers and their models
+  "%n models in the picker": "选择器中有 %n 个模型",
+  "%n of %m": "%n / %m",
+  "%n of %m models in the picker": "选择器中显示 %n / %m 个模型",
+  "1 model in the picker": "选择器中有 1 个模型",
+  "API key (optional)": "API 密钥（可选）",
+  "Add a model ID by hand": "手动添加模型 ID",
+  "Advanced options for %s": "%s 的高级选项",
+  "Advanced: temperature, output limit, input cap, protocol":
+    "高级：温度、输出上限、输入上限、协议",
+  Automatic: "自动",
+  "Browser extension": "浏览器扩展",
+  "Checking the key…": "正在检查密钥…",
+  "Codex Direct": "Codex Direct",
+  "Connection details": "连接详情",
+  Custom: "自定义",
+  "Key works.": "密钥有效。",
+  "Managed by runtime": "由运行时管理",
+  "Model ID": "模型 ID",
+  "Model ID, then Enter": "输入模型 ID，然后按回车",
+  "Model list loaded.": "模型列表已加载。",
+  "No API URL yet": "尚未填写 API 地址",
+  "No key yet": "尚未填写密钥",
+  "No model list": "没有模型列表",
+  "No models yet": "还没有模型",
+  "Not signed in": "未登录",
+  "Other (API URL)": "其他（API 地址）",
+  "Other provider": "其他服务商",
+  "Paste an API key": "粘贴 API 密钥",
+  "Per-response output limit": "单次回答输出上限",
+  "Per-response output limit: Managed by runtime":
+    "单次回答输出上限：由运行时管理",
+  "Search %n models": "搜索 %n 个模型",
+  "Show %s": "显示 %s",
+  "Show %s models": "显示 %s 的模型",
+  "Sign-in": "登录",
+  "The base URL or full endpoint your provider documents.":
+    "服务商文档中给出的基础地址或完整端点。",
+  "The provider refused this key. Check it and paste it again.":
+    "服务商拒绝了此密钥。请检查后重新粘贴。",
+  "The provider refused this sign-in. Sign in again.":
+    "服务商拒绝了此登录。请重新登录。",
+  "This provider did not return a model list. Add a model ID by hand below.":
+    "此服务商未返回模型列表。请在下方手动添加模型 ID。",
+  "Open Settings": "打开设置",
+  Providers: "服务商",
   // Note editor inline writing popup
+  // Composer model menu
+  "The model decides how hard to think": "由模型决定思考强度",
+  Effort: "强度",
+  "Uses the model's own default": "使用模型自身的默认值",
   // Codex effort menu
+  "Last round:": "上一轮：",
   Speed: "速度",
   Fast: "快速",
   "Faster output, billed as extra usage": "输出更快，按额外用量计费",
@@ -31,6 +82,7 @@ const zhCN: Record<string, string> = {
   "Open the chat in the side pane first.": "请先在侧边栏打开对话。",
   "The note editor is not open.": "笔记编辑器未打开。",
   "Not in library": "不在文献库中",
+  Web: "网页",
   "Web search provider": "网页搜索服务",
   "AnySearch API key (optional)": "AnySearch API 密钥（可选）",
   "Test search (sends a public query)": "测试搜索（发送公开查询）",
@@ -131,6 +183,8 @@ const zhCN: Record<string, string> = {
     "编写修改文库的 zotero_script，包括在文库之间复制或移动条目",
   "Compact the current Codex context.": "压缩当前 Codex 上下文。",
   "Compact the current agent context.": "压缩当前助手上下文。",
+  "Set when the context compacts on its own: 120k, 70% or off":
+    "设置上下文何时自动压缩：120k、70% 或 off",
 
   // ── Shortcut actions ────────────────────────────────────────────────────
   Summarize: "摘要",
@@ -175,7 +229,8 @@ const zhCN: Record<string, string> = {
   "Expand sidebar": "展开侧边栏",
   "Collapse sidebar": "折叠侧边栏",
   "Refresh web history": "刷新网页对话历史",
-  "Drag to resize chat sidebar": "拖动以调整对话侧边栏大小",
+  "Drag to resize. Drag farther left to hide chat history.":
+    "拖动以调整宽度。继续向左拖动可隐藏对话历史。",
   "Resize chat sidebar": "调整对话侧边栏大小",
   Orphan: "孤立对话",
   "Switch to paper chat": "切换到论文对话",
@@ -185,6 +240,7 @@ const zhCN: Record<string, string> = {
   Export: "导出",
   "Open in Window": "在窗口中打开",
   Clear: "清除",
+  Retry: "重试",
   "Clear all": "全部清除",
   "Context cleared": "上下文已清除",
   "Account balance": "账户余额",
@@ -334,10 +390,19 @@ const zhCN: Record<string, string> = {
   "tokens used": "个 token 已使用",
   Send: "发送",
   Cancel: "取消",
+  "Could not resume the Codex thread. The original thread was kept. Send again to retry. If this keeps happening, start a new chat.":
+    "Codex 暂时无法恢复会话，原线程已保留。再次发送即可重试。若仍无法恢复，请新建对话。",
   Save: "保存",
   "Add Shortcut": "添加快捷操作",
   "Edit Shortcut": "编辑快捷操作",
   "Reset Shortcuts": "重置快捷操作",
+  "Show shortcuts": "显示快捷操作",
+  "Hide shortcuts": "隐藏快捷操作",
+  "Compare papers": "比较论文",
+  "Add shortcut": "添加快捷操作",
+  "Remove {label}": "移除{label}",
+  "Removed “{label}”": "已移除“{label}”",
+  "Drag to move, click to edit": "拖动可移动，点击可编辑",
   Label: "标签",
   Prompt: "提示词",
   "Reset all shortcuts to their default labels, prompts, order, and visibility?":
@@ -350,6 +415,11 @@ const zhCN: Record<string, string> = {
   // ── Status messages ─────────────────────────────────────────────────────
   "No assistant text selected": "没有选中助手文本",
   "Copied response": "已复制回复",
+  Highlight: "标记重点",
+  "Remove highlight": "取消标记",
+  "Highlight removed": "已取消标记",
+  "Highlight saved": "已标记重点",
+  "Unable to save highlight": "未能保存标记",
   "Created a new note": "已创建新笔记",
   "Created a new note with warnings": "已创建新笔记，但有警告",
   "Failed to create note": "创建笔记失败",
@@ -372,6 +442,7 @@ const zhCN: Record<string, string> = {
   "Open original conversation": "打开原始对话",
   "No chat history detected.": "未检测到对话历史。",
   "Copied chat as md": "已复制对话为 Markdown",
+  "Already saved as a note": "已保存为笔记",
   "Saved chat history to new note": "已将对话历史保存为新笔记",
   "Saved chat history to new note with warnings":
     "已将对话历史保存为新笔记，但有警告",
@@ -453,7 +524,6 @@ const zhCN: Record<string, string> = {
   "Edit target changed. Please edit latest prompt again.":
     "编辑目标已更改。请重新编辑最新的提示。",
   "Deleted one turn": "已删除一轮对话",
-  "No models configured yet.": "尚未配置模型。",
   "Select model": "选择模型",
   "Reasoning level": "推理级别",
   "Expand files panel": "展开文件面板",
@@ -494,6 +564,7 @@ const zhCN: Record<string, string> = {
   // ── MinerU manager ──────────────────────────────────────────────────────
   "My Library": "我的文献库",
   "Unfiled Items": "未分类条目",
+  "Group Libraries": "群组文献库",
   Title: "标题",
   Author: "作者",
   Year: "年份",
@@ -517,8 +588,10 @@ const zhCN: Record<string, string> = {
   "selected item(s) are skipped by MinerU parsing filters. Parse anyway?":
     "个所选条目被 MinerU 解析过滤器跳过。仍要解析吗？",
   "item(s) in this filter?": "个筛选出的条目？",
-  "Delete all MinerU cached files? This cannot be undone.":
-    "删除所有 MinerU 缓存文件？此操作无法撤销。",
+  "Delete all MinerU cached files in “%s”? This cannot be undone.":
+    "删除“%s”中的所有 MinerU 缓存文件？此操作无法撤销。",
+  "Other members will lose the shared results too.":
+    "其他成员也将失去共享的解析结果。",
   Skipped: "已跳过",
   "Manage Files": "管理文件",
   "Folder View": "文件夹视图",
@@ -565,10 +638,9 @@ const zhCN: Record<string, string> = {
   Processing: "解析中",
 
   // ── Preferences page ───────────────────────────────────────────────────
-  "AI Providers": "AI 服务商",
-  Customization: "自定义",
+  General: "通用",
   Agent: "Agent",
-  MinerU: "MinerU",
+  "PDF Parsing": "PDF 解析",
   // Memory card (memoryPanel.ts) and the chat note (memoryChangeNote.ts)
   Memory: "记忆",
   "Read by the agent at the start of every chat": "每次对话开始时由 Agent 读取",
@@ -620,18 +692,37 @@ const zhCN: Record<string, string> = {
   "in no area": "未归入研究方向",
   "Memory updated": "记忆已更新",
   Undone: "已撤销",
-  "Changed again since; restore it from Settings › Customization › Memory › History.":
-    "此后又有更改；请在 设置 › 自定义 › 记忆 › 历史记录 中恢复。",
-  'Show "Add Text" in reader selection popup':
-    '在阅读器选区弹出菜单中显示"添加文本"',
-  "Disable this if you prefer not to show the Add Text option in Zotero's text selection popup menu.":
-    '如果你不想在 Zotero 文本选区弹出菜单中显示"添加文本"选项，请禁用此项。',
-  'Show "Inline Ask" in reader selection popup':
-    '在阅读器选区弹出菜单中显示"划词提问"',
-  "Disable this if you prefer not to show the Inline Ask option in Zotero's text selection popup menu.":
-    '如果你不想在 Zotero 文本选区弹出菜单中显示"划词提问"选项，请禁用此项。',
-  "Include your prompt when saving a response as a note":
-    "将回复保存为笔记时包含你的提问",
+  "Changed again since; restore it from Settings › General › Memory › History.":
+    "此后又有更改；请在 设置 › 通用 › 记忆 › 历史记录 中恢复。",
+  // General tab cards
+  Display: "显示",
+  "Language, where the chat sits, and how text looks":
+    "语言、聊天所在位置以及文字外观",
+  "Selection popup and notes": "选区弹出菜单与笔记",
+  "What you see when you select text in a PDF, and what a saved note keeps":
+    "在 PDF 中选中文本时显示的内容，以及保存的笔记包含哪些内容",
+  "When you select text in a PDF": "在 PDF 中选中文本时",
+  "Show “Add Text”": "显示“添加文本”",
+  "Adds the Add Text option to Zotero’s selection popup.":
+    "在 Zotero 的选区弹出菜单中加入“添加文本”选项。",
+  "Show “Inline Ask”": "显示“划词提问”",
+  "Adds Ask and the screenshot button to the same popup.":
+    "在同一弹出菜单中加入“提问”和截图按钮。",
+  "When you save a response as a note": "将回复保存为笔记时",
+  "Include your prompt": "包含你的提问",
+  "Message typography": "消息排版",
+  "Between normal message paragraphs. Tables and code blocks keep their spacing.":
+    "普通消息段落之间的间距。表格和代码块保持原有间距。",
+  "Line height inside normal message paragraphs.": "普通消息段落内的行高。",
+  "Between words in normal message text.": "普通消息文本中的词间距。",
+  "Font family": "字体",
+  "Comma-separated fallback stack. Leave empty for the plugin default.":
+    "以逗号分隔的备用字体列表。留空则使用插件默认字体。",
+  "A local full-text index, so library-wide questions skip re-reading PDFs":
+    "本地全文索引，让针对整个文献库的问题无需重新读取 PDF",
+  "{count} shortcuts · all at their defaults": "{count} 个快捷键 · 均为默认",
+  "{count} shortcuts · {changed} changed":
+    "{count} 个快捷键 · {changed} 个已更改",
   "Turn this off to save only the AI response, without the question you asked.":
     "关闭此项后，只保存 AI 回复，不包含你提出的问题。",
   "Enable Agent Mode (Beta)": "启用 Agent 模式（测试版）",
@@ -903,7 +994,6 @@ const zhCN: Record<string, string> = {
   "Select a Codex Direct model…": "选择一个 Codex 直连模型…",
   Unavailable: "不可用",
   "Fetching Codex Direct models…": "正在获取 Codex 直连模型…",
-  "Couldn't fetch Codex Direct models:": "无法获取 Codex 直连模型：",
   "Fetching Codex model catalog…": "正在获取 Codex 模型目录…",
   "Catalog:": "模型目录：",
   "models; test model:": "个模型；测试模型：",
@@ -991,8 +1081,14 @@ const zhCN: Record<string, string> = {
   "Invalid JSON: ": "JSON 无效：",
   "Reset to detected": "恢复为检测值",
   "Text size": "文字大小",
+  "Chat width": "对话宽度",
+  Narrower: "更窄",
+  Wider: "更宽",
+  "Full width": "全宽",
+  "Drag to change the chat width. Double-click to reset.":
+    "拖动以调整对话宽度。双击恢复默认。",
   "Reset to 100%": "恢复为 100%",
-  "Reset to 120%": "恢复为 120%",
+  "Reset to 130%": "恢复为 130%",
   // Composer More menu: message typography
   "Some settings differ from their defaults": "部分设置与默认值不同",
   Compact: "紧凑",
@@ -1024,8 +1120,6 @@ const zhCN: Record<string, string> = {
   "Login successful!": "登录成功！",
   "Copilot token missing. Click Login first.":
     "Copilot 令牌缺失。请先点击登录。",
-  "GitHub Copilot uses device-based login. Click Login to authenticate via GitHub.":
-    "GitHub Copilot 使用设备认证。点击登录按钮通过 GitHub 进行认证。",
   "Fetch available models": "获取可用模型",
   "Fetching models…": "正在获取模型…",
   "No models found": "未找到模型",
@@ -1065,21 +1159,34 @@ const zhCN: Record<string, string> = {
     "无法加载 Codex 模型。仅显示当前模型。",
   "Retry loading Codex models": "重试加载 Codex 模型",
   Subagent: "子代理",
-  "Main Agent": "主代理",
   "Same as main agent": "与主代理相同",
+  "Same as main": "同主代理",
   "Back to main agent": "返回主代理",
   Thinking: "思考",
-  "Subagent thinking level": "子代理思考级别",
-  "This model has no thinking levels.": "此模型没有思考级别。",
-  "Reads many papers in parallel for the main agent, for library-wide questions and full-paper reads. Pick a fast, low-cost model.":
-    "为主代理并行阅读多篇论文，用于全库问题和整篇精读。建议选择快速、低成本的模型。",
+  "Thinking effort": "思考强度",
+  "Find a model or provider": "搜索模型或服务商",
+  "Search models": "搜索模型",
+  "All providers": "所有服务商",
+  "Add a provider": "添加服务商",
+  "%s models": "%s 模型",
+  Results: "结果",
+  Recent: "最近使用",
+  "More models": "更多模型",
+  "All models": "所有模型",
+  "Your providers": "你的服务商",
+  "Other makers": "其他厂商",
+  "Add an API key to see its models here.":
+    "添加 API 密钥后，这里会显示它的模型。",
+  "No models loaded. Check your providers in Settings.":
+    "未能加载模型。请在设置中检查服务商。",
+  "Model picker height": "模型选择器高度",
+  "Drag to resize · Double-click to reset": "拖动调整高度 · 双击重置",
+  "Double-click to close": "双击关闭",
+  "No matching models": "没有匹配的模型",
+  "Unavailable for this model": "此模型不支持此功能",
   "Codex did not return any available models.": "Codex 未返回任何可用模型。",
   "Fetch Models": "获取模型",
   WebChat: "WebChat",
-  "Provider A": "服务商 A",
-  "Provider B": "服务商 B",
-  "Provider C": "服务商 C",
-  "Provider D": "服务商 D",
   "Preset uses OpenAI's official Responses endpoint.":
     "预设使用 OpenAI 官方 Responses 端点。",
   "Preset uses Gemini's native generateContent endpoint.":
@@ -1111,16 +1218,75 @@ const zhCN: Record<string, string> = {
     "通过 Sync for Zotero 浏览器扩展将问题转发到 %targets%。下载扩展：github.com/yilewang/sync-for-zotero → Releases。解压后打开 chrome://extensions，启用开发者模式，点击“加载已解压的扩展程序”，选择扩展文件夹。使用 WebChat 模式时保持对应聊天标签页打开。",
 
   // Static preference controls
-  "Plugin Font Size": "插件字体大小",
+  "Plugin font size": "插件字体大小",
   Reset: "重置",
-  "Adjusts text size in the chat panel and standalone window. You can also use Cmd/Ctrl + and Cmd/Ctrl − while a panel is focused (Cmd/Ctrl 0 to reset).":
-    "调整聊天面板和独立窗口中的文字大小。面板聚焦时，也可以使用 Cmd/Ctrl + 和 Cmd/Ctrl −（Cmd/Ctrl 0 重置）。",
+  "Text size in the chat panel and standalone window. The zoom shortcuts change it too.":
+    "聊天面板和独立窗口中的文字大小。缩放快捷键也可以调整它。",
+  // Screenshot questions and keyboard shortcuts.
+  "Ask about a screenshot": "截图提问",
+  Ask: "提问",
+  "Ask about the screenshot": "询问这张截图",
+  "Reading the screenshot…": "正在读取截图…",
+  Screenshot: "截图",
+  "Keyboard shortcuts": "键盘快捷键",
+  "This model cannot read pictures. Pick a model that can from the model menu.":
+    "此模型无法读取图片。请从模型菜单中选择支持图片的模型。",
+  "This screenshot is not on a single page, so it cannot be saved as an annotation.":
+    "这张截图不在同一页内，无法保存为注释。",
+  "Click a shortcut and press the new keys. Esc cancels, Delete turns it off.":
+    "点击快捷键后按下新的按键。Esc 取消，Delete 关闭该快捷键。",
+  "A shortcut needs ⌘, ⌃ or ⌥.": "快捷键需要包含 ⌘、⌃ 或 ⌥。",
+  "A shortcut needs Ctrl or Alt.": "快捷键需要包含 Ctrl 或 Alt。",
+  "Press keys · Esc cancels · Delete turns off":
+    "请按键 · Esc 取消 · Delete 关闭",
+  "Press keys…": "请按键…",
+  "{keys} is Zotero's “{name}”. Pick another.":
+    "{keys} 是 Zotero 的“{name}”。请换一个。",
+  "{keys} is already “{name}”. Pick another.":
+    "{keys} 已用于“{name}”。请换一个。",
+  "Open standalone window": "打开独立窗口",
+  "Anywhere in Zotero": "在 Zotero 中任意位置",
+  "In a PDF tab; opens the capture screen, then Inline Ask":
+    "在 PDF 标签页中；先截图，再打开划词提问",
+  "Zoom in": "放大",
+  "Zoom out": "缩小",
+  "Reset zoom": "重置缩放",
+  "While the chat panel or standalone window is focused":
+    "聊天面板或独立窗口聚焦时",
+  "Send a message": "发送消息",
+  "{send} sends · {newline} adds a new line": "{send} 发送 · {newline} 换行",
+  "{send} sends · Enter and Shift+Enter add a new line":
+    "{send} 发送 · Enter 和 Shift+Enter 换行",
+  "Steer a running answer": "引导正在生成的回答",
+  "While an answer is running in the chat box": "聊天框中回答正在生成时",
+  "The steer key is Enter with ⌘, ⌃ or ⌥.": "引导键需要 Enter 加 ⌘、⌃ 或 ⌥。",
+  "The steer key is Enter with Ctrl or Alt.":
+    "引导键需要 Enter 加 Ctrl 或 Alt。",
+  "Enter works only for sending and steering. Pick another.":
+    "Enter 只能用于发送和引导。请换一个。",
+  "{keys} sends a message. Pick another.": "{keys} 用于发送消息。请换一个。",
+  "{send} queues · {steer} steers now": "{send} 排队 · {steer} 立即引导",
+  "{send} queues": "{send} 排队",
+  "Send into the running turn now ({keys})":
+    "立即发送到正在生成的回答（{keys}）",
+  "Send into the running turn now": "立即发送到正在生成的回答",
+  "Save to Zotero": "保存到 Zotero",
+  "New Item": "新建条目",
+  "New Note": "新建笔记",
+  "Focus Library": "聚焦文献库",
+  "Quick Search": "快速搜索",
+  "Copy Citation": "复制引文",
+  "Copy Bibliography": "复制参考文献",
+  Sync: "同步",
+  "Mark All as Read": "全部标为已读",
+  "Toggle Read": "切换已读",
+  "Show Tabs Menu": "显示标签页菜单",
   "Library index": "文献库索引",
-  "Keep a local full-text index of your library so library-wide questions answer from the index instead of re-reading PDFs. Fills from the questions you ask and, while Zotero is idle, in the background.":
-    "在本地保存文献库的全文索引，使针对整个文献库的问题直接从索引中作答，而无需重新读取 PDF。索引会随你的提问逐步填充，并在 Zotero 空闲时于后台补全。",
-  "Index size limit": "索引大小上限",
-  "Least-recently-searched papers are dropped from the index above this size.":
-    "超过此大小时，最久未被检索的论文会从索引中移除。",
+  "Fills from the questions you ask and, while Zotero is idle, in the background.":
+    "索引会随你的提问逐步填充，并在 Zotero 空闲时于后台补全。",
+  "Size limit": "大小上限",
+  "Least-recently-searched papers are dropped above this size.":
+    "超过此大小时，最久未被检索的论文会被移除。",
   "Rebuild index": "重建索引",
   "Clear index": "清除索引",
   "Clear library index": "清除文献库索引",
@@ -1564,6 +1730,19 @@ const zhCN: Record<string, string> = {
   "Could not load the release notes. Check your connection, or open them on GitHub.":
     "无法加载更新说明。请检查网络连接，或在 GitHub 上打开。",
   "Update to v{version}?": "更新到 v{version}？",
+  Beta: "测试版",
+  "Try beta v{version}": "试用测试版 v{version}",
+  "Try beta v{version}?": "试用测试版 v{version}？",
+  "Betas get new features first and may have bugs. The plugin reloads and this window opens again on the same chat.":
+    "测试版会先获得新功能，但可能有问题。插件会重新加载，此窗口将在同一对话上重新打开。",
+  "You stay on betas until you turn them off. Then you go back to stable when the next stable version comes out.":
+    "在关闭测试版之前，你会一直收到测试版。关闭后，下一个正式版发布时会回到正式版。",
+  "What's in this beta": "此测试版的内容",
+  "Install beta": "安装测试版",
+  "Turn off betas": "关闭测试版",
+  "Get beta versions": "获取测试版",
+  "Try new features early. Betas may have bugs.":
+    "抢先试用新功能。测试版可能有问题。",
   "The plugin reloads. This window closes and opens again on the same chat.":
     "插件会重新加载。此窗口将关闭，并在同一对话上重新打开。",
   "The reply being written now will stop.": "正在生成的回复将会中止。",
@@ -1590,8 +1769,6 @@ const zhCN: Record<string, string> = {
   // ── Task progress ───────────────────────────────────────────────────────
   "Task progress": "任务进度",
   "Task progress details": "任务进度详情",
-  "Drag to resize Task progress": "拖动以调整任务进度的高度",
-  "Resize Task progress": "调整任务进度的高度",
   "Show task progress": "显示任务进度",
   "Hide task progress": "隐藏任务进度",
   "Move task progress back to chat": "将任务进度移回对话",
@@ -1713,6 +1890,41 @@ const zhCN: Record<string, string> = {
   "Supporting step": "辅助步骤",
   "Needs your decision": "需要你的决定",
   "Partly done": "部分完成",
+  "To-do": "待办",
+  "To-do list": "待办列表",
+  Working: "进行中",
+  "{count} step": "{count} 个步骤",
+  "{count} steps": "{count} 个步骤",
+  "{count} paper read": "已读 {count} 篇论文",
+  "{count} papers read": "已读 {count} 篇论文",
+  "{count} in scope": "范围内 {count} 篇",
+  "{read} of {total} papers read": "已读 {read}/{total} 篇论文",
+  "Remove task progress": "移除任务进度",
+  "Remove. The Task progress button at the top brings it back.":
+    "移除。可通过顶部的任务进度按钮恢复。",
+  "Show the to-do list and the paper map": "显示待办列表和论文地图",
+  "Show the paper map": "显示论文地图",
+  "Task progress in the side panel": "在侧边面板中查看任务进度",
+  "No papers are directly in what you added. Papers in subfolders are not included.":
+    "你添加的内容中没有直接包含论文。子文件夹中的论文不计入。",
+  "Paper map": "论文地图",
+  "Find a paper": "查找论文",
+  "Close the search": "关闭搜索",
+  "None found": "未找到",
+  Waiting: "等待中",
+  "Not read": "未读",
+  "Reading now": "正在阅读",
+  Read: "已读",
+  "Checked in detail": "已详细查看",
+  "Left out": "已排除",
+  "Not readable": "无法读取",
+  "Being read now.": "正在阅读。",
+  "Not read yet.": "尚未阅读。",
+  "Not read yet. Its details appear once the paper is read.":
+    "尚未阅读。读完这篇论文后会显示详情。",
+  "Drag to resize": "拖动以调整大小",
+  "Resize the paper card": "调整论文卡片大小",
+  "Show in answer": "在回答中显示",
   "{done} of {total} done": "已完成 {done}/{total}",
   "{count} not done": "{count} 项未完成",
   "{done} of {total}": "{done}/{total}",
@@ -1778,6 +1990,8 @@ const zhCN: Record<string, string> = {
   "1 excluded": "已排除 1 篇",
   "{count} excluded": "已排除 {count} 篇",
   "Remove from this task": "从本任务中移除",
+  "Remove from scope": "移出范围",
+  "Removed from scope": "已移出范围",
   Source: "原文",
   "Open this passage in the paper": "在论文中打开这段内容",
   "Locating this passage…": "正在定位这段内容…",
@@ -1790,6 +2004,7 @@ const zhCN: Record<string, string> = {
     "在 PDF 中找不到这段内容；已打开论文",
   "Opened page {page}": "已打开第 {page} 页",
   "No PDF for this paper": "这篇论文没有 PDF",
+  "This paper has no file to read": "这篇论文没有可读取的文件",
   "Could not open the paper.": "无法打开论文。",
   "Opened the paper": "已打开论文",
   "Couldn't find that sentence in the answer; showing the answer":
@@ -1820,9 +2035,21 @@ const zhCN: Record<string, string> = {
   "Ask about the selected text here": "在这里就选中文字提问",
   "Ask about the selection": "就选中文字提问",
   "Ask a follow-up": "继续追问",
-  "Enter to send · Shift+Enter for a new line · Esc to close":
-    "Enter 发送 · Shift+Enter 换行 · Esc 关闭",
+  "{send} to send · {newline} for a new line · Esc to close":
+    "{send} 发送 · {newline} 换行 · Esc 关闭",
   "Reading the selection…": "正在阅读选中文字…",
+  // The line under the composer while an answer runs.
+  "Preparing…": "正在准备…",
+  "Reading {title}": "正在阅读 {title}",
+  "Reading 1 paper": "正在阅读 1 篇论文",
+  "Reading {count} papers": "正在阅读 {count} 篇论文",
+  "Read the full text": "已读取全文",
+  "Read only part of the text": "仅读取了部分文本",
+  "No paper open. Type / to add papers.": "未打开论文。输入 / 添加论文。",
+  "Using skill: {skill}": "正在使用技能：{skill}",
+  "Approval needed": "需要你的批准",
+  "Retrying {attempt} of {limit}": "正在重试（{attempt}/{limit}）",
+  "Failed. See the chat.": "失败，详情见对话。",
   Discard: "丢弃",
   "Continue in sidebar": "在侧边栏中继续",
   "Save as annotation": "保存为注释",
@@ -1900,12 +2127,22 @@ const zhCN: Record<string, string> = {
   "Save as image": "另存为图片",
   "Copy image": "复制图片",
   "This figure's image is no longer available.": "此图的图像已不可用。",
+  "Finding this figure in the paper…": "正在论文中查找此图…",
+  "This figure appears once the paper's PDF is on this computer.":
+    "论文的 PDF 下载到这台电脑后即会显示此图。",
+  "This figure could not be found in the paper on this computer.":
+    "在这台电脑上的论文中找不到此图。",
   "Save image": "保存图片",
   "Go to page": "转到页面",
   "Copy table": "复制表格",
+  "Full table": "完整表格",
   "Save as CSV": "另存为 CSV",
+  "Save as HTML": "另存为 HTML",
+  "Saved to {folder}": "已保存到 {folder}",
   "Copy LaTeX": "复制 LaTeX",
   "Show the whole page": "显示整个页面",
+  "in progress…": "正在绘制…",
+  "stopped before it finished": "未完成即停止",
   "Show less": "收起",
   Drawing: "绘图",
   "Mermaid diagram": "Mermaid 图表",
@@ -1913,6 +2150,16 @@ const zhCN: Record<string, string> = {
   "Back to History": "返回历史记录",
   "HTML page": "HTML 页面",
   Code: "代码",
+  Table: "表格",
+  Equation: "公式",
+  "Open in larger view": "在大窗口中打开",
+  "Compare passages": "对比原文",
+  "Figure panels": "分图",
+  "Whole figure": "完整图",
+  "Add {tags}": "添加 {tags}",
+  "Already tagged": "已有标签",
+  "No change": "无更改",
+  "Source passage": "原文段落",
   Plan: "计划",
   Document: "文档",
   "Paper figure": "论文图片",
@@ -1926,8 +2173,13 @@ const zhCN: Record<string, string> = {
   "Ran again": "已重新运行",
   // Files the agent saved to disk.
   File: "文件",
+  "Supported files": "支持的文件",
+  "Could not open the selected files.": "无法打开所选文件。",
+  "Open file…": "打开文件…",
+  "Cannot preview {files}": "无法预览 {files}",
   "Show in folder": "在文件夹中显示",
   "More actions": "更多操作",
+  "Chat options": "对话选项",
   "Web page": "网页",
   "Markdown note": "Markdown 笔记",
   Picture: "图片",
@@ -2036,6 +2288,140 @@ const zhCN: Record<string, string> = {
     "设置已复制。请粘贴到应用的 MCP 配置中。",
   "New token made. Copy the settings again for each app.":
     "已生成新 Token。请为每个应用重新复制设置。",
+  // Multi-device sync
+  "{title} (branch)": "{title}（分支）",
+  "just now": "刚刚",
+  "1 minute ago": "1 分钟前",
+  "minutes ago": "分钟前",
+  "1 hour ago": "1 小时前",
+  "hours ago": "小时前",
+  "Zotero sync is not set up": "Zotero 同步尚未设置",
+  Paused: "已暂停",
+  Problem: "问题",
+  "sync did not finish": "同步未完成",
+  "Waiting for Zotero to sync (automatic sync is off)":
+    "等待 Zotero 同步（自动同步已关闭）",
+  "Waiting for Zotero to upload": "等待 Zotero 上传",
+  "On: MinerU results only": "已开启：仅 MinerU 结果",
+  "On: nothing chosen to sync": "已开启：未选择同步内容",
+  Synced: "已同步",
+  synced: "已同步",
+  "Preparing MinerU results for sync": "正在准备同步 MinerU 结果",
+  checked: "已检查",
+  prepared: "已准备",
+  "MinerU results ready to sync": "MinerU 结果已可同步",
+  "already up to date": "已是最新",
+  failed: "失败",
+  "Could not prepare MinerU results": "无法准备 MinerU 结果",
+  "Synced MinerU files are Zotero attachment items next to each PDF. Syncing MinerU results will be turned off, then those files will be deleted. Zotero may show sync conflicts while it syncs these deletions. If that happens, choose the local/deleted version to remove already-uploaded files from Zotero sync. The MinerU results on this computer are kept.":
+    "已同步的 MinerU 文件是每个 PDF 旁的 Zotero 附件条目。将先关闭 MinerU 结果同步，再删除这些文件。Zotero 同步这些删除时可能出现同步冲突；如果出现，请选择本地/已删除的版本，以便从 Zotero 同步中移除已上传的文件。本机上的 MinerU 结果会保留。",
+  "Turn off and delete": "关闭并删除",
+  "Delete synced MinerU files?": "删除已同步的 MinerU 文件？",
+  "Keep your chats, skills, memory and settings the same on all your computers, using Zotero's own sync.":
+    "借助 Zotero 自带的同步，让你所有电脑上的对话、技能、记忆和设置保持一致。",
+  "Sync across computers": "跨电脑同步",
+  "Sync uses Zotero's own sync. Sign in to Zotero sync and tick":
+    "同步使用 Zotero 自带的同步。请登录 Zotero 同步并勾选",
+  "Sync attachment files in My Library": "同步“我的文库”中的附件文件",
+  ", then come back.": "，然后回到这里。",
+  "Open Zotero sync settings": "打开 Zotero 同步设置",
+  "Your chats, skills, memory and settings will then follow you to every computer where you use Zotero. Nothing is sent anywhere else.":
+    "之后，你的对话、技能、记忆和设置会出现在你使用 Zotero 的每台电脑上。不会发送到其他任何地方。",
+  "What to sync": "同步内容",
+  "Chats, skills, memory and settings": "对话、技能、记忆和设置",
+  "Includes chats about group-library papers. Only you can see them.":
+    "包括关于群组文库论文的对话。只有你能看到。",
+  "MinerU parsed papers": "MinerU 解析的论文",
+  "MinerU parsed papers (full text and figures)":
+    "MinerU 解析的论文（全文和图片）",
+  "Saved next to each PDF, so a paper parsed on one computer is ready on the others.":
+    "保存在每个 PDF 旁，一台电脑上解析的论文在其他电脑上也能直接使用。",
+  "API keys": "API 密钥",
+  "Keys are stored in your Zotero storage or WebDAV, next to your PDFs. Anyone who can open those files can read them. Turning this off stops future copies; keys already copied stay until you change them at the provider.":
+    "密钥保存在你的 Zotero 存储或 WebDAV 中，与 PDF 放在一起。能打开这些文件的人都能读取它们。关闭此项会停止之后的复制；已复制的密钥会保留，直到你在服务商处更换。",
+  "Always stays on this computer: program paths and local servers, permission modes, sign-ins (Codex, Claude Code, Copilot, web chat), caches and the search index.":
+    "始终只留在本机：程序路径和本地服务、权限模式、登录信息（Codex、Claude Code、Copilot、网页聊天）、缓存和搜索索引。",
+  'Turn on to keep chats, skills, memory and settings the same on every computer where you use Zotero. It adds one "LLM for Zotero sync" collection to My Library and changes nothing else.':
+    "开启后，你使用 Zotero 的每台电脑上的对话、技能、记忆和设置都会保持一致。它会在“我的文库”中添加一个“LLM for Zotero sync”分类，不改动其他任何内容。",
+  "This Zotero profile was copied from another computer, so it now syncs as a computer of its own":
+    "此 Zotero 配置是从另一台电脑复制来的，因此现在作为一台独立的电脑同步",
+  "This computer's sync data was moved to the Zotero trash, so sync is paused. Nothing has been deleted from your chats.":
+    "本机的同步数据被移到了 Zotero 回收站，因此同步已暂停。你的对话没有被删除任何内容。",
+  "Restore it": "恢复",
+  "Turn off sync": "关闭同步",
+  "Zotero is now signed in to a different Zotero account than when sync last ran, so sync is paused. Nothing has been changed.":
+    "Zotero 现在登录的账户与上次同步时不同，因此同步已暂停。没有改动任何内容。",
+  "Sync with this account": "使用此账户同步",
+  "This computer used a newer version of LLM for Zotero, so sync is paused. Update the plugin to keep syncing. Nothing has been changed.":
+    "这台电脑曾使用更新版本的 LLM for Zotero，因此同步已暂停。请更新插件以继续同步。没有改动任何内容。",
+  "Sync did not finish.": "同步未完成。",
+  "Nothing on this computer was lost. Press Sync now to try again.":
+    "本机没有丢失任何内容。请点击“立即同步”重试。",
+  "Sync now": "立即同步",
+  "On, last sync failed": "已开启，上次同步失败",
+  "Last sync failed": "上次同步失败",
+  "Try again": "重试",
+  "{count} computers · this one is": "{count} 台电脑 · 本机为",
+  "Nothing on this computer was lost.": "本机没有丢失任何内容。",
+  "Full text and figures, saved next to each PDF.":
+    "全文和图片，保存在每个 PDF 旁。",
+  "Off: keys stay on this computer.": "关闭：密钥只保留在本机。",
+  "More: what stays on this computer, backups, MinerU files":
+    "更多：只留在本机的内容、备份、MinerU 文件",
+  "More: what stays on this computer": "更多：只留在本机的内容",
+  "not synced for {days} days": "已有 {days} 天未同步",
+  "Restore a backup…": "恢复备份…",
+  "Delete synced MinerU files…": "删除已同步的 MinerU 文件…",
+  Computers: "电脑",
+  "This computer": "本机",
+  "can't be read": "无法读取",
+  "last synced": "上次同步于",
+  "Move the sync files of": "将",
+  "to the Zotero trash? If that computer is still in use, it will pause and offer to put them back.":
+    "的同步文件移到 Zotero 回收站？如果那台电脑仍在使用，它会暂停同步并提供恢复选项。",
+  "Move to trash": "移到回收站",
+  "was moved to the Zotero trash.": "已移到 Zotero 回收站。",
+  "Waiting for Zotero's first sync…": "正在等待 Zotero 首次同步…",
+  "Your library is still downloading. Sync starts by itself when Zotero finishes.":
+    "你的文库仍在下载。Zotero 完成后，同步会自动开始。",
+  "No other computer yet. Turn on sync in LLM for Zotero on your other computers, signed in to the same Zotero account.":
+    "还没有其他电脑。请在其他电脑的 LLM for Zotero 中开启同步，并登录同一个 Zotero 账户。",
+  "Before sync replaces anything on this computer, it keeps a copy here. Restoring one puts that content back, and keeps a copy of what it replaces.":
+    "同步替换本机任何内容之前，都会在这里保留一份副本。恢复副本会放回当时的内容，并保留被替换内容的副本。",
+  "No backups yet.": "还没有备份。",
+  Restore: "恢复",
+  "Restore this backup?": "恢复此备份？",
+  "The content saved in this backup replaces the current content on this computer, and the next sync sends it to your other computers. A copy of the current content is kept first.":
+    "此备份中保存的内容将替换本机当前的内容，下次同步时会发送到你的其他电脑。替换前会先保留当前内容的副本。",
+  "Backup restored.": "备份已恢复。",
+  "Deleting synced MinerU files…": "正在删除已同步的 MinerU 文件…",
+  "Deleted synced MinerU files": "已删除已同步的 MinerU 文件",
+  "Could not delete synced MinerU files": "无法删除已同步的 MinerU 文件",
+  "MinerU results sync with your other plugin data":
+    "MinerU 结果与插件的其他数据一起同步",
+  "MinerU results stay on this computer": "MinerU 结果只保存在本机",
+  'Data from "{name}" found': "发现来自“{name}”的数据",
+  "Chats, skills, memory and settings from your other computer are in your Zotero library. Sync this computer too?":
+    "你另一台电脑上的对话、技能、记忆和设置已在你的 Zotero 文库中。本机也要同步吗？",
+  "Sync this computer": "同步本机",
+  "Don't sync": "不同步",
+  "Also sync API keys": "同时同步 API 密钥",
+  "Stored in your Zotero storage or WebDAV, next to your PDFs.":
+    "保存在你的 Zotero 存储或 WebDAV 中，与 PDF 放在一起。",
+  "Sync is on.": "同步已开启。",
+  "API keys sync too.": "API 密钥也会同步。",
+  "API keys stay on this computer.": "API 密钥只保留在本机。",
+  "You can change what syncs in the Sync settings.":
+    "你可以在同步设置中更改同步的内容。",
+  "Sync is on. You can change what syncs in the Sync settings.":
+    "同步已开启。你可以在同步设置中更改同步内容。",
+  "Open sync settings": "打开同步设置",
+  From: "来自",
+  "another computer": "另一台电脑",
+  "Deleted on {computer}, but it was continued afterwards.":
+    "已在{computer}上删除，但之后又继续了这个对话。",
+  "this computer": "本机",
+  Keep: "保留",
 };
 
 // ── Runtime state ────────────────────────────────────────────────────────────

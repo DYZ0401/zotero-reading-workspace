@@ -7,7 +7,7 @@ import type { PaperRef } from "./types";
 import { openPdfSplitter } from "../utils/pdfSplitter";
 
 import {
-  pdf2zhPreference as pref,
+  pdf2zhPreference as pdf2zhSetting,
   pdf2zhConfiguration as configuration,
 } from "./peerConfig";
 
@@ -45,10 +45,9 @@ export async function translateLayoutPDF(
       .filter((item): item is Zotero.Item => Boolean(item && !item.deleted));
     if (items.length) return items;
   }
-  const base = String(pref("new_serverip", "http://localhost:8890")).replace(
-    /\/$/,
-    "",
-  );
+  const base = String(
+    pdf2zhSetting("new_serverip", "http://localhost:8890"),
+  ).replace(/\/$/, "");
   if (
     !/^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(?::\d+)?(?:\/[a-z0-9_./-]*)?$/i.test(
       base,

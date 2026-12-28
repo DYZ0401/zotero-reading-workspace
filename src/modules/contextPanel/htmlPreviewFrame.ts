@@ -29,13 +29,59 @@ export const HTML_PREVIEW_CSP =
 
 export const HTML_PREVIEW_CSP_META = `<meta http-equiv="Content-Security-Policy" content="${HTML_PREVIEW_CSP}">`;
 
+function findHtmlTagEndSkippingQuotes(source: string, start: number): number {
+  let quote: string | null = null;
+  for (let i = start; i < source.length; i += 1) {
+    const ch = source[i];
+    if (quote) {
+      if (ch === quote) quote = null;
+    } else if (ch === '"' || ch === "'") {
+      quote = ch;
+    } else if (ch === ">") {
+      return i + 1;
+    }
+  }
+  return -1;
+}
+
+function skipLeadingWhitespaceAndComments(
+  source: string,
+  start: number,
+): number {
+  let cursor = start;
+  while (cursor < source.length) {
+    while (cursor < source.length && /\s/.test(source[cursor])) cursor += 1;
+    if (source.startsWith("<!--", cursor)) {
+      const end = source.indexOf("-->", cursor + 4);
+      if (end < 0) return start;
+      cursor = end + 3;
+      continue;
+    }
+    break;
+  }
+  return cursor;
+}
+
 /**
- * Leading tags that may stay ahead of the CSP meta: a doctype (so the page
- * keeps standards mode), then an opening <html> and <head>. None of them can
- * run script, so the meta is still parsed before any of the model's content.
+ * Extract leading tags (`<!doctype ...>`, `<html ...>`, `<head ...>`) using a
+ * quote-aware scanner so a `>` inside a quoted attribute value (such as
+ * `<html x="a>">`) can never swallow the injected CSP `<meta>` element.
  */
-const SRCDOC_PREAMBLE_PATTERN =
-  /^(\s*<!doctype[^>]*>)?(\s*<html(?:\s[^>]*)?>)?(\s*<head(?:\s[^>]*)?>)?/i;
+function extractSrcdocPreamble(source: string): string {
+  let cursor = 0;
+  for (const tagRe of [
+    /^<!doctype(?=[\s>])/i,
+    /^<html(?=[\s/>])/i,
+    /^<head(?=[\s/>])/i,
+  ]) {
+    const next = skipLeadingWhitespaceAndComments(source, cursor);
+    if (!tagRe.test(source.slice(next, next + 12))) continue;
+    const end = findHtmlTagEndSkippingQuotes(source, next + 1);
+    if (end < 0) break;
+    cursor = end;
+  }
+  return source.slice(0, cursor);
+}
 
 /**
  * The frame document: the CSP meta first, so it is parsed before the markup.
@@ -47,7 +93,7 @@ export function buildHtmlPreviewSrcdoc(
   appTheme?: PreviewThemeKey,
   fit?: HtmlPreviewFit,
 ): string {
-  const preamble = source.match(SRCDOC_PREAMBLE_PATTERN)?.[0] ?? "";
+  const preamble = extractSrcdocPreamble(source);
   const sheet = appTheme
     ? buildHtmlPreviewThemeSheet(
         previewThemeFor(source, appTheme),
@@ -59,6 +105,26 @@ export function buildHtmlPreviewSrcdoc(
     ? buildHtmlPreviewFitSheet(previewSurfaceFor(source))
     : "";
   return `${preamble}${HTML_PREVIEW_CSP_META}${sheet}${fitSheet}${source.slice(preamble.length)}`;
+}
+
+/**
+ * A page leaving the plugin ("Save as HTML"): the user's own file, opened in a
+ * browser, so no CSP and no sandbox. The named colors resolve to the light
+ * theme, as a saved drawing does, and the encoding is declared so text such
+ * as "µm" reads right from disk. The model's own rules come later and win.
+ */
+export function buildHtmlPreviewExportDocument(source: string): string {
+  const preamble = extractSrcdocPreamble(source);
+  const charset = /<meta[^>]+charset/i.test(source)
+    ? ""
+    : '<meta charset="utf-8">';
+  const sheet = buildHtmlPreviewThemeSheet(
+    "light",
+    "paper",
+    needsPreviewThemeSheet(source),
+  );
+  const doctype = /^\s*<!doctype/i.test(preamble) ? "" : "<!DOCTYPE html>";
+  return `${doctype}${preamble}${charset}${sheet}${source.slice(preamble.length)}`;
 }
 
 /** A chat preview that takes its page's height and the chat's font. */
@@ -92,7 +158,7 @@ function buildHtmlPreviewFitSheet(
 }
 
 /** The page's height as laid out, including the body's bottom margin. */
-function measurePageHeight(page: Document): number {
+export function measurePageHeight(page: Document): number {
   const root = page.documentElement;
   if (!root) return 0;
   let height = root.getBoundingClientRect().height;
@@ -115,7 +181,7 @@ function cssValue(value: string | undefined): string {
  * `--llm-bg`. `html:root` outranks the theme sheet's `:root`; a themed page
  * declares no `--llm-` colors of its own (previewTheme.ts).
  */
-function buildChatMatchRules(fit: HtmlPreviewFit): string {
+export function buildChatMatchRules(fit: HtmlPreviewFit): string {
   const font = cssValue(fit.readFont?.());
   const background = cssValue(fit.readBackground?.());
   return `${font ? `html{font:${font}}` : ""}${background ? `html:root{--llm-bg:${background}}` : ""}`;
@@ -171,12 +237,22 @@ function fitFrameToPage(
     last = -1;
     measure();
     try {
-      const PageResizeObserver = (
-        pageWindow as unknown as { ResizeObserver: typeof ResizeObserver }
-      ).ResizeObserver;
-      const observer = new PageResizeObserver(() => measure());
-      if (page.documentElement) observer.observe(page.documentElement);
-      if (page.body) observer.observe(page.body);
+      const HostResizeObserver =
+        (
+          doc.defaultView as unknown as {
+            ResizeObserver?: typeof ResizeObserver;
+          } | null
+        )?.ResizeObserver ||
+        (
+          globalThis as unknown as {
+            ResizeObserver?: typeof ResizeObserver;
+          }
+        ).ResizeObserver;
+      if (HostResizeObserver) {
+        const observer = new HostResizeObserver(() => measure());
+        if (page.documentElement) observer.observe(page.documentElement);
+        if (page.body) observer.observe(page.body);
+      }
     } catch (_error) {
       // The timed checks below still fit the page.
     }
@@ -215,6 +291,45 @@ export function guardHtmlPreviewNavigation(
   };
   frame.addEventListener("load", onLoad, FRAME_LOAD_OPTIONS);
   return onLoad;
+}
+
+/** As the preview's policy, but the page can run nothing at all. */
+const LIVE_FIGURE_CSP = HTML_PREVIEW_CSP.replace(
+  "script-src 'unsafe-inline'; ",
+  "",
+);
+
+/**
+ * An empty frame for a figure that is still being written (liveFigure.ts). The
+ * plugin adds the finished pieces to its document itself. Nothing in it can
+ * run or be clicked: the finished figure gets a preview frame of its own.
+ */
+export function createLiveFigureFrame(
+  doc: Document,
+  title: string,
+  sheet: string,
+  onReady: (page: Document) => void,
+): HTMLIFrameElement {
+  const frame = doc.createElementNS(XHTML_NS, "iframe") as HTMLIFrameElement;
+  frame.setAttribute("sandbox", "");
+  frame.setAttribute("referrerpolicy", "no-referrer");
+  frame.setAttribute("tabindex", "-1");
+  frame.setAttribute("title", title);
+  frame.setAttribute("class", "llm-html-preview-frame llm-live-figure-frame");
+  guardHtmlPreviewNavigation(doc, frame);
+  frame.addEventListener(
+    "load",
+    () => {
+      const page = frame.contentDocument;
+      if (page && showsOwnSrcdoc(frame)) onReady(page);
+    },
+    FRAME_LOAD_OPTIONS,
+  );
+  frame.setAttribute(
+    "srcdoc",
+    `<!DOCTYPE html><html><head><meta http-equiv="Content-Security-Policy" content="${LIVE_FIGURE_CSP}"><style>${sheet}</style><style id="llm-live-theme"></style><style id="llm-live-page"></style></head><body></body></html>`,
+  );
+  return frame;
 }
 
 /**

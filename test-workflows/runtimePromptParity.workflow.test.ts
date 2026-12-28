@@ -1,5 +1,7 @@
 import { assert } from "chai";
 import { AGENT_PERSONA_INSTRUCTIONS } from "../src/agent/model/agentPersona";
+import { RESEARCH_RESPONSE_FORMAT_GUIDANCE } from "../src/shared/instructionContracts";
+import { prepareChatRequest } from "../src/utils/llmClient";
 import {
   getCanonicalSkillDir,
   getCanonicalSkillFilePath,
@@ -142,6 +144,34 @@ describe("workflow: runtime prompt parity", function () {
       }
     }
     assertDeclaredBlocksSent(result);
+  });
+
+  it("delivers the same presentation guidance once across runtimes", async function () {
+    const prompt = "How does smoothing affect a changing signal?";
+    const result = await render("presentation", {
+      userText: prompt,
+      conversationKind: "global",
+    });
+    // Codex receives the panel's system message, outside the turn blocks.
+    const codex = prepareChatRequest({
+      prompt,
+      authMode: "codex_app_server",
+      model: "gpt-5",
+      apiKey: "unused",
+    });
+    const system = codex.messages.find((message) => message.role === "system");
+    for (const [name, text] of Object.entries({
+      agent: result.native.system,
+      claude_code: result.runtimes.claude_code.standing,
+      antigravity: result.runtimes.antigravity.standing,
+      codex: String(system?.content),
+    })) {
+      assert.equal(
+        text.split(RESEARCH_RESPONSE_FORMAT_GUIDANCE).length,
+        2,
+        name,
+      );
+    }
   });
 
   it("a quote from a model reply reaches every runtime with its question (#586, #587)", async function () {
@@ -371,10 +401,34 @@ describe("workflow: runtime prompt parity", function () {
       conversationKind: "paper",
       sideChat: true,
     });
+    // Codex reads the main chat from the panel's system message instead.
     for (const system of ["claude_code", "antigravity"] as const) {
-      assert.isNotEmpty(side.runtimes[system].blocks.sideChatReadOnly, system);
+      assert.include(
+        side.runtimes[system].blocks.sideChatBackground,
+        "parity main chat question",
+        system,
+      );
     }
     assertDeclaredBlocksSent(side);
+
+    // A main chat with a side chat open beside it: every runtime is told so
+    // in one line and how to read it; the side chat's text is not sent.
+    const beside = await render("sideChatOpenBeside", {
+      userText: "What did I say in the side chat?",
+      conversationKind: "global",
+      sideChatOpenBeside: true,
+    });
+    for (const system of RUNTIMES) {
+      const block = beside.runtimes[system].blocks.openSideChats;
+      assert.include(block, 'past_chat_read({ chat: "sidechat" })', system);
+      assert.notInclude(
+        `${beside.runtimes[system].standing}\n${beside.runtimes[system].turn}`,
+        "parity side question",
+        system,
+      );
+    }
+    assertDeclaredBlocksSent(beside);
+    assertSharedWithNative(beside, ["openSideChats"]);
   });
 
   it("a raw-PDF turn carries the raw-PDF policy and no paper_read hints", async function () {

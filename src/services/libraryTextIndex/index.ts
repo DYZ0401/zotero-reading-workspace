@@ -15,6 +15,7 @@ import {
   deleteLibraryTextIndexDatabaseFiles,
   isLibraryTextIndexClosedError,
   refuseLibraryTextIndexOpensForQuit,
+  setLibraryTextIndexStopped,
 } from "./db";
 import { registerAppQuitBlocker } from "../../utils/appQuitBlocker";
 import { libraryTextIndexScheduler, type SchedulerEnv } from "./scheduler";
@@ -105,6 +106,7 @@ export async function startLibraryTextIndex(
   envOverride: Partial<SchedulerEnv> = {},
 ): Promise<void> {
   if (idleTracker) await stopLibraryTextIndex();
+  setLibraryTextIndexStopped(false);
   lastEnvOverride = envOverride;
   // Quitting skips onShutdown, and Zotero's exit waits for the index's
   // connection: stop the background work and close it here instead.
@@ -156,6 +158,7 @@ export async function startLibraryTextIndex(
 }
 
 export async function stopLibraryTextIndex(): Promise<void> {
+  setLibraryTextIndexStopped(true);
   unregisterQuitBlocker?.();
   unregisterQuitBlocker = null;
   unsubscribeChanges?.();
@@ -176,7 +179,7 @@ export async function stopLibraryTextIndex(): Promise<void> {
   await closeLibraryTextIndexDb();
 }
 
-// ── Management (the Customization tab's "Library index" section) ───────────
+// ── Management (the General tab's "Library index" section) ───────────
 
 export type LibraryTextIndexOverview = {
   enabled: boolean;

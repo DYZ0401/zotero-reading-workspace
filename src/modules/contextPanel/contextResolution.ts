@@ -5,6 +5,7 @@ import {
 } from "./textUtils";
 import { sanitizeText } from "../../utils/textSanitization";
 import { t } from "../../utils/i18n";
+import { readingStatus } from "./footerStatus";
 import {
   buildNoteContextIdentityKey,
   normalizeNoteContextRef,
@@ -14,7 +15,6 @@ import {
   normalizeSelectedTextSource,
   normalizeSelectedTextUserQuery,
 } from "../../services/context/normalizers";
-import { MAX_SELECTED_TEXT_CONTEXTS } from "./constants";
 import { recentReaderSelectionCache } from "./state";
 import { composeContextStore } from "./contexts/composeContextStore";
 import type {
@@ -347,17 +347,32 @@ function enrichResolvedContextSource(
   };
 }
 
-function resolveContextSourceItemBase(
+/** Names the paper, as its file is often just "Full Text PDF". */
+function readingContextStatus(contextItem: Zotero.Item): string {
+  const paper = contextItem.parentID
+    ? Zotero.Items.get(contextItem.parentID)
+    : null;
+  return readingStatus(
+    sanitizeText(paper?.getField("title") || "").trim() ||
+      getContextItemLabel(contextItem),
+  );
+}
+
+function resolveDirectContextSource(
   panelItem: Zotero.Item,
-): ResolvedContextSource {
+):
+  | { resolved: ResolvedContextSource }
+  | { panelParentItem: Zotero.Item | null } {
   if (
     isGlobalPortalItem(panelItem) ||
     resolveDisplayConversationKind(panelItem) === "global"
   ) {
     return {
-      contextItem: null,
-      statusText: "No active paper context. Type / to add papers.",
-      sourceKind: "none",
+      resolved: {
+        contextItem: null,
+        statusText: "No active paper context. Type / to add papers.",
+        sourceKind: "none",
+      },
     };
   }
 
@@ -367,11 +382,12 @@ function resolveContextSourceItemBase(
       ? Zotero.Items.get(panelItem.parentID) || null
       : panelItem;
   if (resolveContextAttachmentSupport(panelItem)) {
-    const label = getContextItemLabel(panelItem);
     return {
-      contextItem: panelItem,
-      statusText: `using the selected ${label} as context`,
-      sourceKind: "direct-attachment",
+      resolved: {
+        contextItem: panelItem,
+        statusText: readingContextStatus(panelItem),
+        sourceKind: "direct-attachment",
+      },
     };
   }
 
@@ -382,11 +398,12 @@ function resolveContextSourceItemBase(
       (panelParentItem &&
         selectedPanelAttachment.parentID === panelParentItem.id))
   ) {
-    const label = getContextItemLabel(selectedPanelAttachment);
     return {
-      contextItem: selectedPanelAttachment,
-      statusText: `using the selected ${label} as context`,
-      sourceKind: "selected-child",
+      resolved: {
+        contextItem: selectedPanelAttachment,
+        statusText: readingContextStatus(selectedPanelAttachment),
+        sourceKind: "selected-child",
+      },
     };
   }
 
@@ -400,41 +417,36 @@ function resolveContextSourceItemBase(
       ? activeTabItem
       : null;
   if (activeItem) {
-    const label = getContextItemLabel(activeItem);
     return {
-      contextItem: activeItem,
-      statusText: `Using context: ${label} (active tab)`,
-      sourceKind: "active-reader",
+      resolved: {
+        contextItem: activeItem,
+        statusText: readingContextStatus(activeItem),
+        sourceKind: "active-reader",
+      },
     };
   }
 
-  const parentItem = panelParentItem;
+  return { panelParentItem };
+}
+
+function resolveContextSourceItemBase(
+  panelItem: Zotero.Item,
+): ResolvedContextSource {
+  const direct = resolveDirectContextSource(panelItem);
+  if ("resolved" in direct) return direct.resolved;
+  const parentItem = direct.panelParentItem;
   const firstPdfChild = getFirstPdfChildAttachment(parentItem);
   if (firstPdfChild && parentItem) {
-    const parentTitle =
-      sanitizeText(parentItem.getField("title") || "").trim() ||
-      `Item ${parentItem.id}`;
     return {
       contextItem: firstPdfChild,
-      statusText: `using first child item from ${parentTitle} as context`,
+      statusText: readingContextStatus(firstPdfChild),
       sourceKind: "first-child",
     };
   }
 
-  const selectedTab = getZoteroTabsState();
-  const selectedId =
-    selectedTab?.selectedID === undefined || selectedTab?.selectedID === null
-      ? ""
-      : `${selectedTab.selectedID}`;
-  const activeTab = Array.isArray(selectedTab?._tabs)
-    ? selectedTab!._tabs!.find((tab) => `${tab?.id || ""}` === selectedId)
-    : null;
-  const dataKeys = activeTab?.data
-    ? Object.keys(activeTab.data).slice(0, 6)
-    : [];
   return {
     contextItem: null,
-    statusText: `No active tab attachment context (tab=${selectedTab?.selectedID ?? "?"}, type=${selectedTab?.selectedType ?? "?"}, tabType=${activeTab?.type ?? "?"}, dataKeys=${dataKeys.join("|") || "-"})`,
+    statusText: t("No paper open. Type / to add papers."),
     sourceKind: "none",
   };
 }
@@ -442,81 +454,22 @@ function resolveContextSourceItemBase(
 async function resolveContextSourceItemAsyncBase(
   panelItem: Zotero.Item,
 ): Promise<ResolvedContextSource> {
-  if (
-    isGlobalPortalItem(panelItem) ||
-    resolveDisplayConversationKind(panelItem) === "global"
-  ) {
-    return {
-      contextItem: null,
-      statusText: "No active paper context. Type / to add papers.",
-      sourceKind: "none",
-    };
-  }
-
-  const selectedAttachment = getSelectedSupportedAttachmentFromLibraryPane();
-  const panelParentItem =
-    panelItem.isAttachment() && panelItem.parentID
-      ? Zotero.Items.get(panelItem.parentID) || null
-      : panelItem;
-  if (resolveContextAttachmentSupport(panelItem)) {
-    const label = getContextItemLabel(panelItem);
-    return {
-      contextItem: panelItem,
-      statusText: `using the selected ${label} as context`,
-      sourceKind: "direct-attachment",
-    };
-  }
-
-  const selectedPanelAttachment = selectedAttachment as Zotero.Item | null;
-  if (
-    selectedPanelAttachment &&
-    (selectedPanelAttachment.id === panelItem.id ||
-      (panelParentItem &&
-        selectedPanelAttachment.parentID === panelParentItem.id))
-  ) {
-    const label = getContextItemLabel(selectedPanelAttachment);
-    return {
-      contextItem: selectedPanelAttachment,
-      statusText: `using the selected ${label} as context`,
-      sourceKind: "selected-child",
-    };
-  }
-
-  const activeTabItem = getActiveContextAttachmentFromTabs();
-  // A regular panel item (a torn-off window's paper) only accepts a reader
-  // that shows its own attachment, never another paper's.
-  const activeItem =
-    activeTabItem &&
-    (activeTabItem.id === panelItem.id ||
-      (panelParentItem && activeTabItem.parentID === panelParentItem.id))
-      ? activeTabItem
-      : null;
-  if (activeItem) {
-    const label = getContextItemLabel(activeItem);
-    return {
-      contextItem: activeItem,
-      statusText: `Using context: ${label} (active tab)`,
-      sourceKind: "active-reader",
-    };
-  }
-
+  const direct = resolveDirectContextSource(panelItem);
+  if ("resolved" in direct) return direct.resolved;
+  const { panelParentItem } = direct;
   const bestAttachment =
     await getBestSupportedContextAttachment(panelParentItem);
   if (bestAttachment && panelParentItem) {
-    const parentTitle =
-      sanitizeText(panelParentItem.getField("title") || "").trim() ||
-      `Item ${panelParentItem.id}`;
-    const label = getContextItemLabel(bestAttachment);
     return {
       contextItem: bestAttachment,
-      statusText: `using Zotero best attachment ${label} from ${parentTitle} as context`,
+      statusText: readingContextStatus(bestAttachment),
       sourceKind: "best-attachment",
     };
   }
 
   return {
     contextItem: null,
-    statusText: "Parent item has no supported best attachment",
+    statusText: t("No paper open. Type / to add papers."),
     sourceKind: "none",
   };
 }
@@ -825,14 +778,10 @@ export function setSelectedTextContextEntries(
 /**
  * Result of adding selected text as a chip: "duplicate" means a chip with the
  * same text, source, paper, note, attachment, and page index already exists
- * (the same text from another page is a new chip); "full" means the chip limit
- * is reached; "empty" means nothing was left after normalization.
+ * (the same text from another page is a new chip); "empty" means nothing was
+ * left after normalization.
  */
-export type AppendSelectedTextOutcome =
-  | "added"
-  | "duplicate"
-  | "full"
-  | "empty";
+export type AppendSelectedTextOutcome = "added" | "duplicate" | "empty";
 
 /** Identity of a chip for duplicate detection, page index included. */
 function buildSelectedTextDedupeKey(entry: SelectedTextContext): string {
@@ -887,7 +836,6 @@ export function appendSelectedTextContextForItemDetailed(
   ) {
     return "duplicate";
   }
-  if (existingContexts.length >= MAX_SELECTED_TEXT_CONTEXTS) return "full";
   setSelectedTextContextEntries(itemId, [...existingContexts, incomingEntry]);
   composeContextStore.selectedTextExpandedIndex.delete(itemId);
   return "added";
@@ -1198,10 +1146,7 @@ export function addSelectedTextContext(
     if (status) setStatus(status, t("Selected text already included"), "ready");
     return outcome;
   }
-  if (outcome !== "added") {
-    if (status) setStatus(status, "Text Context up to 5", "error");
-    return outcome;
-  }
+  if (outcome !== "added") return outcome;
   applySelectedTextPreview(body, itemId);
   if (status && options.successStatusText) {
     setStatus(status, options.successStatusText, "ready");
@@ -1345,6 +1290,16 @@ export function refreshNoteChipPreview(noteChip: Element): void {
   }
 }
 
+/** Scrolls the sidebar's list of quotes just far enough to show `chip`. */
+function revealSelectedTextChip(list: HTMLElement, chip: Element): void {
+  const scroller = list.parentElement;
+  if (!scroller) return;
+  const overflow =
+    chip.getBoundingClientRect().bottom -
+    scroller.getBoundingClientRect().bottom;
+  if (overflow > 0) scroller.scrollTop += Math.ceil(overflow);
+}
+
 export function applySelectedTextPreview(body: Element, itemId: number) {
   const previewList = body.querySelector(
     "#llm-selected-context-list",
@@ -1379,6 +1334,13 @@ export function applySelectedTextPreview(body: Element, itemId: number) {
     selectedContexts.length,
   );
   const isGlobalConversation = panelRoot?.dataset.conversationKind === "global";
+  // Only a quote added to the list on screen is brought into view, not the
+  // quotes of a chat that has just been opened.
+  const addedToShownList =
+    panelRoot?.dataset.standalone !== "true" &&
+    previewList.dataset.ownerId === `${itemId}` &&
+    selectedContexts.length > previewList.childElementCount;
+  previewList.dataset.ownerId = `${itemId}`;
   previewList.style.display = "contents";
   previewList.innerHTML = "";
 
@@ -1502,7 +1464,9 @@ export function applySelectedTextPreview(body: Element, itemId: number) {
       selectedSource === "note-edit",
     );
     previewMeta.textContent = contextLabel;
-    const isCorrupted = isLikelyCorruptedSelectedText(selectedText);
+    // The check looks for broken PDF extraction; an answer is not extracted.
+    const isCorrupted =
+      selectedSource !== "model" && isLikelyCorruptedSelectedText(selectedText);
     previewMeta.classList.toggle(
       "llm-selected-context-meta-corrupted",
       isCorrupted,
@@ -1574,6 +1538,8 @@ export function applySelectedTextPreview(body: Element, itemId: number) {
     previewBox.append(previewHeader, previewExpanded);
     previewList.appendChild(previewBox);
   }
+  if (addedToShownList && previewList.lastElementChild)
+    revealSelectedTextChip(previewList, previewList.lastElementChild);
 
   if (selectTextBtn) {
     selectTextBtn.classList.toggle(

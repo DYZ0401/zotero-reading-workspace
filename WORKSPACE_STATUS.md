@@ -4,7 +4,7 @@
 
 ## 当前基线
 
-- **版本**：`3.9.23-reading.23`（上游固定基线 `yilewang/llm-for-zotero@61f92e6`）
+- **版本**：`3.9.25-reading.1`（上游固定基线 `yilewang/llm-for-zotero@6a124469`，`v3.9.25`）
 - **最新已发布安装包**：`releases/zotero-reading-workspace-3.9.23-reading.23.xpi`（SHA-256 `d2ab8227053a6f3526994f34c277562e5c0e80f6358de8b94d458910b7b1e1d1`）
 - **仓库位置**：`/home/dyz/zotero-reading-workspace`（`origin`: `DYZ0401/zotero-reading-workspace`）
 

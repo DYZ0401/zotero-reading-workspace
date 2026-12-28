@@ -15,8 +15,8 @@
  *   and the panel drops them when it closes.
  * - The History tab: the Search history field and list; a picked chat
  *   replaces it with that chat's read-only tab.
- * - The Task progress tab: the main chat's Task progress, docked. While it is
- *   open the row leaves the main chat (`registerTaskProgressDock`).
+ * - The Task progress tab: the main chat's Task progress list
+ *   (`registerTaskProgressDock`).
  * The "+" button shows the new-tab page: a "Side chat" row and a "History"
  * row, which turns the New tab tab into the History tab.
  *
@@ -61,8 +61,7 @@ import {
   type SavedChatScrollState,
 } from "./chatScrollSnapshots";
 import {
-  allocateEphemeralGlobalConversationKey,
-  allocateEphemeralPaperConversationKey,
+  allocateEphemeralConversationKey,
   clearEphemeralBackgroundContextProvider,
   discardEphemeralConversation,
   isEphemeralConversationBusy,
@@ -73,7 +72,19 @@ import { releaseInlineEdit } from "./inlineEditState";
 import { getPanelHandle } from "./panelHandle";
 import { clearPanelHostBinding, markSidePanelBody } from "./panelHostOwnership";
 import { mountPanelShell } from "./panelMount";
-import { createGlobalPortalItem, createPaperPortalItem } from "./portalScope";
+import {
+  createGlobalPortalItem,
+  createPaperPortalItem,
+  resolvePreferredConversationSystem,
+} from "./portalScope";
+import {
+  createRuntimeGlobalPortalItem,
+  createRuntimePaperPortalItem,
+} from "../../services/context/runtimePortalItems";
+import { isRuntimeConversationSystem } from "../../core/conversations/conversationSystems";
+import { getClaudeProfileSignature } from "../../claudeCode/projectSkills";
+import { moveTemporaryConversationRecords } from "../../agent/store/temporaryConversationRecords";
+import { registerSideChatSource } from "../../shared/sideChatSources";
 import {
   applyPanelFontScale,
   getSideReaderTextSizePref,
@@ -97,6 +108,7 @@ import { renderShortcuts } from "./shortcuts";
 import {
   buildMainChatBackgroundContext,
   buildSideChatTranscriptContext,
+  finishedTurns,
 } from "./sideChatContext";
 import {
   CLOSED_SIDE_PANEL_TABS,
@@ -158,6 +170,7 @@ import {
 import {
   resetSideSurfaceChoices,
   startSideSurfaceChoicesFromStandalone,
+  surfaceChoices,
 } from "./surfaceChoices";
 import { setNeutralStatus, setStatus } from "./textUtils";
 import {
@@ -167,7 +180,16 @@ import {
 import { copyTextToClipboard } from "./clipboard";
 import { flushPendingChatRender } from "./progressiveChatRender";
 import { renderRenderedMarkdownInto } from "./renderedMarkdown";
-import { renderSavedFileInto, savedFilePreviewKind } from "./savedFileCards";
+import {
+  fileBaseName,
+  renderSavedFileInto,
+  savedFilePreviewKind,
+} from "./savedFileCards";
+import {
+  isSidePanelFileDrag,
+  pickSidePanelFiles,
+  sidePanelDroppedPaths,
+} from "./standaloneSidePanelFiles";
 import { revealLocalPath } from "../../utils/revealLocalPath";
 import { resolveMineruHint } from "./taskProgress/mineruHint";
 import {
@@ -195,6 +217,7 @@ import {
   findTaskSource,
   type TaskProgressOpenSourceDetail,
 } from "./taskProgress/outsideView";
+import { mountTaskPaperMap } from "./taskProgress/paperMap";
 import { webSourceKey } from "./webSourcesData";
 import { mountSourcePageView, type SourcePageView } from "./sourcePageView";
 import {
@@ -367,6 +390,8 @@ type SideChatTabView = TabViewBase & {
   /** A Continue as main chat is saving this side chat. */
   continuing: boolean;
   clearButton: HTMLButtonElement;
+  /** The runtime that answers this side chat; its key and item are its own. */
+  system: ConversationSystem;
   conversationKey: number;
   context: SideChatContext;
   basePaperItem: Zotero.Item | null;
@@ -523,8 +548,7 @@ export function createStandaloneSidePanel(
   column.setAttribute("aria-label", t("Side panel"));
   column.hidden = true;
 
-  // The bar: browser-style tabs on a darker strip, the "+" button after
-  // the last tab, and the panel's close button at the far right.
+  // Keep the tab list scrollable and its two actions within reach.
   const bar = createElement(doc, "div", "llm-standalone-side-panel-bar");
   const strip = createElement(doc, "div", "llm-standalone-side-panel-tabs");
   strip.setAttribute("role", "tablist");
@@ -989,15 +1013,50 @@ export function createStandaloneSidePanel(
     }
   };
 
+  const reportFileError = (message: string) => {
+    const status = mainBody.querySelector<HTMLElement>("#llm-status");
+    if (status) setStatus(status, message, "warning");
+  };
+  const openFiles = (paths: readonly string[]) => {
+    const skipped: string[] = [];
+    for (const path of paths) {
+      const title = fileBaseName(path);
+      if (savedFilePreviewKind(path) === "none") skipped.push(title);
+      else openItem({ kind: "file", title, source: path, filePath: path });
+    }
+    if (skipped.length)
+      reportFileError(
+        t("Cannot preview {files}").replace("{files}", skipped.join(", ")),
+      );
+  };
+
+  bar.addEventListener("dragover", (event) => {
+    if (!isSidePanelFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = "copy";
+    bar.dataset.fileDrag = "true";
+  });
+  bar.addEventListener("dragleave", (event) => {
+    if (!bar.contains(event.relatedTarget as Node | null))
+      delete bar.dataset.fileDrag;
+  });
+  bar.addEventListener("drop", (event) => {
+    delete bar.dataset.fileDrag;
+    if (!isSidePanelFileDrag(event.dataTransfer)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    try {
+      openFiles(sidePanelDroppedPaths(event.dataTransfer));
+    } catch (error) {
+      appLogger.warn("LLM: could not read dropped files", error);
+      reportFileError(t("Could not open the selected files."));
+    }
+  });
+
   // -- New-tab page -----------------------------------------------------------
-  // The chat start page (its title and tagline, centred in the panel) with
-  // two nav rows in the window's nav-row style in place of its notes:
-  // "Side chat" opens a new side chat tab; "History" turns this tab into
-  // the History tab.
-  // Two nav rows, in the window's nav-row style: "Side chat" opens a new
-  // side chat tab; "History" turns this tab into the History tab.
   const createLaunchRow = (
-    kind: "sidechat" | "history" | "misc" | "progress",
+    kind: "file" | "sidechat" | "history" | "misc" | "progress",
     iconClass: string,
     label: string,
     hint: string,
@@ -1050,6 +1109,23 @@ export function createStandaloneSidePanel(
       "div",
       "llm-standalone-primary-nav llm-standalone-side-panel-newtab-nav",
     );
+    const fileRow = createLaunchRow(
+      "file",
+      "llm-standalone-side-panel-icon-open-file",
+      t("Open file…"),
+      "",
+    );
+    fileRow.addEventListener("click", async () => {
+      try {
+        const paths = await pickSidePanelFiles(win);
+        if (paths && root.isConnected && !root.hidden && isOpen())
+          openFiles(paths);
+      } catch (error) {
+        appLogger.warn("LLM: file picker failed", error);
+        reportFileError(t("Could not open the selected files."));
+      }
+    });
+    nav.append(fileRow);
     // A read-only panel starts no side chats.
     const sideChatRow = deps.readOnly
       ? null
@@ -1590,6 +1666,25 @@ export function createStandaloneSidePanel(
     return view?.kind === "sidechat" ? view : null;
   };
 
+  // The main chat's model reads these side chats when the user asks
+  // (past_chat_read, chat "sidechat"): as they are at the call, in tab order.
+  const unregisterSideChatSource = deps.readOnly
+    ? () => {}
+    : registerSideChatSource({
+        mainConversationKey: () => deps.getMainContext().conversationKey,
+        list: () =>
+          tabsState.tabs
+            .map((tab) => sideChatView(tab.id))
+            .filter((view): view is SideChatTabView => Boolean(view))
+            .map((view) => ({
+              title: resolveSideChatTabTitle(
+                sideChatMessages(view),
+                t("Side chat"),
+              ),
+              messages: finishedTurns(sideChatMessages(view)),
+            })),
+      });
+
   const registerBackgroundProvider = (conversationKey: number) => {
     setEphemeralBackgroundContextProvider(conversationKey, () => {
       const mainKey = deps.getMainContext().conversationKey;
@@ -1678,10 +1773,7 @@ export function createStandaloneSidePanel(
       disposeMountedPanelBody(body);
       body.replaceChildren();
     }
-    const item =
-      context.kind === "paper" && view.basePaperItem
-        ? createPaperPortalItem(view.basePaperItem, conversationKey, 1)
-        : createGlobalPortalItem(context.libraryID, conversationKey);
+    const item = createSideChatPortalItem(view);
     view.item = item;
     markSidePanelBody(body);
     const panelRoot = mountPanelShell({
@@ -1694,6 +1786,7 @@ export function createStandaloneSidePanel(
     });
     setChatPanelExtensions(body, {
       sideChat: true,
+      switchSideChatRuntime: (system) => switchSideChatRuntime(view, system),
       extraAssistantActions: [
         {
           id: "send-main",
@@ -1707,7 +1800,11 @@ export function createStandaloneSidePanel(
     });
     refreshChat(body, item);
     applyPanelFontScale(panelRoot);
-    if (context.kind === "paper") void renderShortcuts(body, item, "paper");
+    void renderShortcuts(
+      body,
+      item,
+      context.kind === "paper" ? "paper" : "library",
+    );
     const input = body.querySelector(
       "#llm-input",
     ) as HTMLTextAreaElement | null;
@@ -1741,6 +1838,35 @@ export function createStandaloneSidePanel(
       });
   };
 
+  /** A fresh never-saved key of the runtime, for a paper or library chat. */
+  const allocateSideChatKey = (
+    system: ConversationSystem,
+    context: SideChatContext,
+  ) =>
+    allocateEphemeralConversationKey(
+      system,
+      context.kind === "paper" ? "paper" : "global",
+      getClaudeProfileSignature(),
+    );
+
+  /** The stand-in item of the side chat's runtime, paper or library. */
+  const createSideChatPortalItem = (view: SideChatTabView): Zotero.Item => {
+    const { context, conversationKey, system } = view;
+    const paper = context.kind === "paper" ? view.basePaperItem : null;
+    if (isRuntimeConversationSystem(system)) {
+      return paper
+        ? createRuntimePaperPortalItem(system, paper, conversationKey)
+        : createRuntimeGlobalPortalItem(
+            system,
+            context.libraryID,
+            conversationKey,
+          );
+    }
+    return paper
+      ? createPaperPortalItem(paper, conversationKey, 1)
+      : createGlobalPortalItem(context.libraryID, conversationKey);
+  };
+
   const resolveCurrentSideChatContext = () => {
     const main = deps.getMainContext();
     return {
@@ -1755,10 +1881,14 @@ export function createStandaloneSidePanel(
 
   const buildSideChatView = (id: string): SideChatTabView => {
     const { context, basePaperItem } = resolveCurrentSideChatContext();
-    const conversationKey =
-      context.kind === "paper"
-        ? allocateEphemeralPaperConversationKey()
-        : allocateEphemeralGlobalConversationKey();
+    // The first side chat starts from the window's runtime, model and
+    // reasoning choices; later ones share the side chats' choices.
+    if (!sideChatViews().length) startSideSurfaceChoicesFromStandalone();
+    const system = resolvePreferredConversationSystem({
+      item: null,
+      surface: "side",
+    });
+    const conversationKey = allocateSideChatKey(system, context);
     const root = createElement(doc, "div", "llm-standalone-side-panel-chat");
     root.dataset.sideView = "sidechat";
     root.dataset.sideTabId = id;
@@ -1783,9 +1913,6 @@ export function createStandaloneSidePanel(
     body.dataset.standalone = "true";
     root.append(row, body);
     viewHost.appendChild(root);
-    // The first side chat starts from the window's model and reasoning
-    // choices; later ones share the side chats' choices.
-    if (!sideChatViews().length) startSideSurfaceChoicesFromStandalone();
     const { tab, tabTitle } = createTab(id, "sidechat", t("Side chat"));
     const view: SideChatTabView = {
       kind: "sidechat",
@@ -1799,6 +1926,7 @@ export function createStandaloneSidePanel(
       continueButton,
       continuing: false,
       clearButton,
+      system,
       conversationKey,
       context,
       basePaperItem: context.kind === "paper" ? basePaperItem : null,
@@ -1878,6 +2006,12 @@ export function createStandaloneSidePanel(
       syncContinueButton(view);
       return;
     }
+    // The saved chat takes over the side chat's change records, so the
+    // changes it made can still be undone there.
+    void moveTemporaryConversationRecords(
+      view.conversationKey,
+      result.conversationKey,
+    );
     const index = tabsState.tabs.findIndex((tab) => tab.id === view.id);
     closeTabNow(view.id);
     if (result.conversationKey !== previousKey) {
@@ -1945,10 +2079,7 @@ export function createStandaloneSidePanel(
       }
       return;
     }
-    const nextKey =
-      context.kind === "paper"
-        ? allocateEphemeralPaperConversationKey()
-        : allocateEphemeralGlobalConversationKey();
+    const nextKey = allocateSideChatKey(view.system, context);
     if (!moveEphemeralConversation(view.conversationKey, nextKey)) {
       appLogger.warn("LLM: side chat context move refused", {
         from: view.conversationKey,
@@ -1973,6 +2104,26 @@ export function createStandaloneSidePanel(
     view.context = context;
     view.basePaperItem = context.kind === "paper" ? basePaperItem : null;
     mountSideChatBody(view);
+  };
+
+  /**
+   * Moves the side chat to another runtime: its turns stay on screen under a
+   * fresh key of that runtime, which reads them as history on its next turn.
+   * False, changing nothing, while the side chat is answering.
+   */
+  const switchSideChatRuntime = (
+    view: SideChatTabView,
+    system: ConversationSystem,
+  ): boolean => {
+    if (view.disposed || disposed) return false;
+    if (view.system === system) return true;
+    const nextKey = allocateSideChatKey(system, view.context);
+    if (!moveEphemeralConversation(view.conversationKey, nextKey)) return false;
+    surfaceChoices.conversationSystem.set(system, "side");
+    view.system = system;
+    view.conversationKey = nextKey;
+    mountSideChatBody(view);
+    return true;
   };
 
   /** Opens a new side chat tab; null in a read-only panel. */
@@ -2019,6 +2170,8 @@ export function createStandaloneSidePanel(
     svg: "Figure",
     html: "HTML",
     code: "Code",
+    table: "Table",
+    equation: "Equation",
     // An agent-written document (a literature review, a report), whatever
     // the internal kind is called.
     plan: "Document",
@@ -2828,9 +2981,8 @@ export function createStandaloneSidePanel(
     setTabsState(result.state);
   };
   // -- Task progress tab --------------------------------------------------------
-  // The main chat's Task progress, docked: the chat's own card (row and
-  // drawer), flat, with the drawer always open and filling the tab. It follows
-  // the main chat's conversation; the run's state shows on the tab's icon.
+  // The main chat's Task progress list. It follows the main chat's
+  // conversation; the run's state shows on the tab's icon.
   const buildTaskProgressView = (id: string): TaskProgressTabView => {
     const root = createElement(
       doc,
@@ -2840,26 +2992,10 @@ export function createStandaloneSidePanel(
     root.dataset.sideView = "progress";
     root.dataset.sideTabId = id;
     const card = createTaskProgressCard(doc);
-    card.classList.add("llm-task-progress-docked");
     const row = card.querySelector(".llm-task-progress") as HTMLButtonElement;
     const drawer = card.querySelector(
       ".llm-task-progress-drawer",
     ) as HTMLElement;
-    // The ids belong to the main chat's own card.
-    row.removeAttribute("id");
-    row.removeAttribute("aria-controls");
-    drawer.removeAttribute("id");
-    row.tabIndex = -1;
-    const back = createElement(
-      doc,
-      "button",
-      "llm-task-progress-move llm-task-progress-back",
-      { type: "button" },
-    );
-    setButtonLabel(back, t("Move back to chat"));
-    back.addEventListener("click", () => moveTaskProgressToChat());
-    card.insertBefore(back, row.nextSibling);
-    card.dataset.movable = "true";
     root.appendChild(card);
     // The question list sizes its text as the chat does.
     applyPanelFontScale(root);
@@ -2918,15 +3054,12 @@ export function createStandaloneSidePanel(
       doc,
       row,
       drawer,
-      shell: root,
-      chatBox: root,
-      keyTarget: root,
-      docked: true,
       deps: {
         setTimeout: (callback, ms) => win.setTimeout(callback, ms),
         clearTimeout: (handle) => win.clearTimeout(handle as number),
         now: () => win.performance?.now?.() ?? Date.now(),
         resolveMineru: resolveMineruHint,
+        createPaperMap: mountTaskPaperMap,
       },
     });
     const { tab, tabTitle } = createTab(
@@ -3026,7 +3159,7 @@ export function createStandaloneSidePanel(
     }
     setTabsState(result.state);
     const view = result.tabId ? views.get(result.tabId) : null;
-    // Shown now: the list takes the place the chat's card was left at.
+    // Shown now: the list takes the place it was left at.
     if (result.opened && view?.kind === "progress") view.view.resume();
     return view?.kind === "progress" ? view : null;
   };
@@ -3622,6 +3755,15 @@ export function createStandaloneSidePanel(
           });
           return true;
         },
+        openSideChat: (context) => {
+          const view = openNewSideChat();
+          const handle = view ? getPanelHandle(view.body) : undefined;
+          if (!handle) return false;
+          void handle.focusComposer(context).catch((err) => {
+            appLogger.warn("LLM: /btw side chat failed to open", err);
+          });
+          return true;
+        },
       },
     });
   };
@@ -3687,6 +3829,7 @@ export function createStandaloneSidePanel(
       for (const key of [...stashedWorkspaces.keys()]) dropWorkspace(key);
       disposed = true;
       unsubscribeRequestActivity();
+      unregisterSideChatSource();
       unregisterTaskProgressDock();
       unregisterSidePanelItemHost(doc, itemHost);
       unregisterSidePanelWebHost(doc, webHost);

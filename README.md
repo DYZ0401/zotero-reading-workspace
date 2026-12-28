@@ -1,6 +1,6 @@
 # Zotero Reading Workspace (`zotero-reading-workspace`)
 
-面向科研工作者与工程研究者的 Zotero 10 一体化论文阅读与研究笔记工作区插件（基于 [`yilewang/llm-for-zotero@61f92e6`](https://github.com/yilewang/llm-for-zotero) 深度定制与工程化重构）。
+面向科研工作者与工程研究者的 Zotero 10 一体化论文阅读与研究笔记工作区插件（基于 [`yilewang/llm-for-zotero@6a124469`](https://github.com/yilewang/llm-for-zotero) 深度定制与工程化重构）。
 
 - 📖 **完整中文使用说明书**：[USER_GUIDE.md](./USER_GUIDE.md)
 - 📜 **开发与 AI 协作红线**：[AGENTS.md](./AGENTS.md)

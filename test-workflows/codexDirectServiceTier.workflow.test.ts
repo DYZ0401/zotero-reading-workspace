@@ -6,13 +6,13 @@ import type {
 
 /**
  * Codex Direct can run a model at a faster speed its model list offers,
- * such as Fast (id "priority"), as the Codex runtime does. The effort menu
- * shows the same Speed toggle, the button the same bolt, and every Codex
- * Direct request (plain chat, streaming and Agent mode) names the tier in
- * its body as `service_tier`. A live probe showed the backend checks the
- * field (an unknown tier is a 400) and that priority answered about three
- * times faster. The backend does not apply a model's listed default speed
- * on its own, so the request names it.
+ * such as Fast (id "priority"), as the Codex runtime does. The model card's
+ * effort page shows the same speed toggle, the button the same bolt, and
+ * every Codex Direct request (plain chat, streaming and Agent mode) names
+ * the tier in its body as `service_tier`. A live probe showed the backend
+ * checks the field (an unknown tier is a 400) and that priority answered
+ * about three times faster. The backend does not apply a model's listed
+ * default speed on its own, so the request names it.
  */
 const PREFIX = "extensions.zotero.llmforzotero.";
 const GROUP_ID = "workflow-codex-direct-speed";
@@ -248,64 +248,73 @@ describe("workflow: Codex Direct speed (service tier)", function () {
       )!;
     }
 
-    const effortButton = (root: HTMLElement) =>
-      root.querySelector<HTMLButtonElement>("#llm-reasoning-toggle")!;
-    const speedRows = (root: HTMLElement) =>
+    const modelButton = (root: HTMLElement) =>
+      root.querySelector<HTMLButtonElement>("#llm-model-toggle")!;
+    const speedButtons = (root: HTMLElement) =>
       Array.from(
         root.querySelectorAll<HTMLButtonElement>(
-          "#llm-reasoning-menu .llm-reasoning-toggle",
+          "#llm-model-menu .llm-model-picker-speed",
         ),
       ) as HTMLButtonElement[];
     const savedTier = () =>
       Zotero.Prefs.get(PREFIX + "codexDirectServiceTier", true);
 
-    /** The bolt and the "Speed: Fast" hint on the effort button. */
-    function assertShowsFast(root: HTMLElement, on: boolean): void {
-      const button = effortButton(root);
-      assert.equal(button.classList.contains("llm-reasoning-btn-fast"), on);
-      const bolt = root.ownerDocument.defaultView!.getComputedStyle(
-        button,
-        "::before",
-      )!;
+    /** The bolt on the model button, and the speed named in its hint. */
+    async function assertShowsFast(
+      root: HTMLElement,
+      on: boolean,
+    ): Promise<void> {
+      const button = modelButton(root);
+      // The row redraws the button on its next layout frame.
+      await waitFor(
+        () => !!button.querySelector(".llm-model-btn-bolt") === on,
+        on ? "the bolt appears" : "the bolt goes away",
+      ).catch(() => undefined);
+      assert.equal(button.dataset.fast, on ? "true" : "");
+      const bolt = button.querySelector(".llm-model-btn-bolt");
+      const hintLine = (button.dataset.modelHint || "").split("\n")[0];
       if (on) {
-        assert.notEqual(bolt.content, "none", "the bolt is drawn");
-        assert.include(button.dataset.reasoningHint || "", "Speed: Fast");
+        assert.isOk(bolt, "the bolt is drawn");
+        assert.match(hintLine, / · Fast$/, "the hint names the speed");
       } else {
-        assert.notInclude(button.dataset.reasoningHint || "", "Speed");
+        assert.isNull(bolt, "no bolt at the standard speed");
+        assert.notInclude(hintLine, "Fast");
       }
     }
 
-    /** Opens the effort menu once Codex Direct's model list has loaded. */
+    /**
+     * Opens the model card (on its effort page) once Codex Direct's model
+     * list has loaded.
+     */
     async function openEffortMenu(root: HTMLElement): Promise<void> {
       await api.loadCodexDirectCatalog();
-      effortButton(root).click();
+      modelButton(root).click();
       await waitFor(
-        () => speedRows(root).length > 0,
-        "the effort menu shows the Speed section",
+        () => speedButtons(root).length > 0,
+        "the card shows the speed button",
       );
     }
 
     it("toggles Fast in place and shows the bolt while it is on", async function () {
       const root = await renderPanel();
       await openEffortMenu(root);
-      const rows = speedRows(root);
+      const rows = speedButtons(root);
       assert.lengthOf(rows, 1);
       const fast = rows[0]!;
-      assert.include(fast.textContent || "", "Fast");
-      assert.include(fast.textContent || "", "2x speed, increased usage");
-      assert.equal(fast.getAttribute("aria-checked"), "false");
-      assertShowsFast(root, false);
+      assert.equal(fast.title, "Fast: 2x speed, increased usage");
+      assert.equal(fast.getAttribute("aria-pressed"), "false");
+      await assertShowsFast(root, false);
 
       fast.click();
       assert.equal(savedTier(), "priority");
-      assert.equal(fast.getAttribute("aria-checked"), "true");
-      assert.isTrue(fast.isConnected, "the row updates in place");
-      assertShowsFast(root, true);
+      assert.equal(fast.getAttribute("aria-pressed"), "true");
+      assert.isTrue(fast.isConnected, "the button updates in place");
+      await assertShowsFast(root, true);
 
       fast.click();
       assert.equal(savedTier(), "default", "off is an explicit standard speed");
-      assert.equal(fast.getAttribute("aria-checked"), "false");
-      assertShowsFast(root, false);
+      assert.equal(fast.getAttribute("aria-pressed"), "false");
+      await assertShowsFast(root, false);
     });
 
     it("marks Fast on for a model whose listed default is Fast", async function () {
@@ -316,10 +325,10 @@ describe("workflow: Codex Direct speed (service tier)", function () {
       );
       const root = await renderPanel();
       await openEffortMenu(root);
-      const [fast] = speedRows(root);
-      assert.include(fast!.textContent || "", "1.5x speed");
-      assert.equal(fast!.getAttribute("aria-checked"), "true");
-      assertShowsFast(root, true);
+      const [fast] = speedButtons(root);
+      assert.include(fast!.title, "1.5x speed");
+      assert.equal(fast!.getAttribute("aria-pressed"), "true");
+      await assertShowsFast(root, true);
       assert.equal(
         savedTier(),
         "",

@@ -35,15 +35,8 @@ type CatalogStatusRenderer = (params: {
   errorTitle?: string;
   emptyMessage: string;
   retryLabel: string;
-  onRetry: (event: Event) => void;
+  onRetry: () => void;
 }) => boolean;
-
-type ReasoningChoiceRenderer = (params: {
-  menu: HTMLDivElement;
-  choices: CodexReasoningChoice[];
-  currentValue: string;
-  onSelect: (value: string) => void;
-}) => void;
 
 export type CodexDirectReasoningSelection = {
   mode: string;
@@ -75,11 +68,7 @@ export function createCodexDirectModelReasoningController(params: {
     params.setServiceTierChoice || setCodexDirectServiceTierPref;
 
   const hasConfiguredProvider = () =>
-    getModelProviderGroups().some(
-      (group) =>
-        group.authMode === "codex_auth" &&
-        group.models.some((model) => model.model.trim()),
-    );
+    getModelProviderGroups().some((group) => group.authMode === "codex_auth");
 
   const getSelectedEntry = (): RuntimeModelEntry | null => {
     if (params.isRuntimeConversationSystem()) return null;
@@ -110,7 +99,6 @@ export function createCodexDirectModelReasoningController(params: {
     menu: HTMLDivElement;
     renderStatus: CatalogStatusRenderer;
     appendEmptyState: (menu: HTMLDivElement, message: string) => void;
-    isPrimaryPointerEvent: (event: Event) => boolean;
   }): void => {
     if (params.isRuntimeConversationSystem() || !hasConfiguredProvider())
       return;
@@ -130,10 +118,7 @@ export function createCodexDirectModelReasoningController(params: {
       errorTitle: snapshot.error,
       emptyMessage: t("Codex Direct did not return any available models."),
       retryLabel: t("Retry loading Codex Direct models"),
-      onRetry: (event) => {
-        if (!args.isPrimaryPointerEvent(event)) return;
-        event.preventDefault();
-        event.stopPropagation();
+      onRetry: () => {
         ensureCatalog(true);
       },
     });
@@ -150,25 +135,10 @@ export function createCodexDirectModelReasoningController(params: {
     }
   };
 
-  const appendReasoningChoices = (args: {
-    menu: HTMLDivElement;
-    renderChoices: ReasoningChoiceRenderer;
-    closeMenu: () => void;
-  }): boolean => {
+  /** Stores the selected model's effort; the picker card shows it. */
+  const selectReasoning = (value: string): void => {
     const entry = getSelectedEntry();
-    if (!entry) return false;
-    const selection = resolveReasoningSelection();
-    args.renderChoices({
-      menu: args.menu,
-      choices: selection.choices,
-      currentValue: selection.mode,
-      onSelect: (value) => {
-        setReasoningSelection(entry.model, value);
-        args.closeMenu();
-        params.onStateChange();
-      },
-    });
-    return true;
+    if (entry) setReasoningSelection(entry.model, value);
   };
 
   /** The speeds beyond standard the selected model offers. */
@@ -219,13 +189,14 @@ export function createCodexDirectModelReasoningController(params: {
   ensureCatalog();
 
   return {
-    hasConfiguredProvider,
     getSelectedEntry,
     resolveReasoningSelection,
-    ensureCatalog,
     appendCatalogStatus,
-    appendReasoningChoices,
+    selectReasoning,
     getServiceTiers,
+    getCatalogSpeedName: () =>
+      getCodexDirectCatalogSnapshot().models.find((m) => m.serviceTiers?.length)
+        ?.serviceTiers?.[0]?.name,
     getActiveServiceTier,
     setServiceTier,
     getRetryReasoning,

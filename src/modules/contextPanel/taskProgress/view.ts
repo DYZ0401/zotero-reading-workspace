@@ -1,44 +1,27 @@
 /**
- * The Task progress row (under the panel header) and its drawer: the one
- * task-progress view in the plugin.
+ * The Task progress list: what the standalone window's side panel shows in its
+ * Task progress tab (`standaloneSidePanel.ts`), under the tab's title. The
+ * chat itself shows a run as a chip, a block and a paper's pop-up card
+ * (`strip.ts`, `paperMap.ts`), never this list.
  *
- * The row names the run's state and counts; clicking it unrolls the drawer, a
- * card attached under the row at the top of `#llm-chat-shell`. The drawer is
- * in the flow: the chat below it shrinks (to no less than a strip the CSS
- * keeps) while its messages stay mounted, and the chat's scroll owner keeps
- * the reading position or the follow-bottom intent. The drawer is as tall as
- * its content, up to the space above that strip or the height the user
- * dragged it to (remembered for the session, in memory only). It lists every
- * paper in the turn's scope in order, windowed, with what was read from each
- * and where the answer cites it; while a built-in action, Codex's own plan
- * or a run's declared outcomes are in progress, their steps lead the drawer.
+ * The conversation's questions are listed newest first, each as one block:
+ * its words, how it ended and its counts. The current question is unrolled
+ * unless folded, an earlier one folded unless unrolled. Unrolled, a question
+ * is a column of cards: its steps (a built-in action's, Codex's own plan's or
+ * a run's declared outcomes), the paper map, its library papers, and the
+ * scholarly papers and web pages it searched. A paper shows only what that
+ * question read and cited, so a paper two questions read is listed under
+ * both. Before the first question the papers in scope are listed alone.
  *
- * Opening and closing animate the drawer's height between measured pixel
- * heights (CSS cannot transition to `auto`); with reduced motion, or without
- * a layout (unit tests), every change settles at once.
+ * How the user left the list (what is unrolled, folded and expanded, and its
+ * place) is kept for the session, so another view of the conversation takes
+ * it up.
  *
- * The row itself is there only when it has something to show
- * (`visibility.ts`), or when the user showed it with the standalone window's
- * button (`panel.ts`). When it comes or goes in the conversation on screen it
- * lowers from under the header, or rises back, like a curtain: the card sits
- * in a curtain whose height moves between 0 and the card's, while the card
- * slides by its own height inside it, clipped at the curtain's top edge. The
- * chat below follows the curtain's height and keeps its reading place on
- * every frame. A mount, a conversation switch and a conversation still
- * loading put the row in its state at once.
+ * Repaints are coalesced to at most four a second. The rows are windowed, an
+ * earlier question's rows are built only while it is unrolled, and a paper's
+ * details only while expanded.
  *
- * The row's counts describe the latest question. Once the conversation has
- * an earlier question (or built-in action) with steps or papers to show, the
- * drawer is a short history, newest first: the current question named above
- * its own steps and papers, then each earlier one folded to a header (its
- * words, how it ended, its counts) that unrolls its own steps and papers. In
- * a question's list a paper shows only what that question read and cited,
- * so a paper two questions read is listed under both. With one question the
- * drawer shows no history.
- *
- * Repaints are coalesced to at most four a second. The paper list is built
- * only while the drawer is open, an earlier question's rows only while it is
- * unrolled, and a paper's details only while expanded.
+ * The models the chip, the block and the pop-up card share are here too.
  */
 import {
   TASK_PAPER_DIGEST_LABEL_MAX_CHARS,
@@ -57,7 +40,12 @@ import {
   taskPaperReadReach,
   type TaskPaperPassageTarget,
 } from "./passageSource";
-import { renderChecklistSteps, resolveTaskPaperLabel } from "./planSteps";
+import {
+  checklistTodoSteps,
+  renderChecklistSteps,
+  resolveTaskPaperLabel,
+} from "./planSteps";
+import { createTaskTodoList, renderTaskTodoSteps } from "./todoSteps";
 import {
   TASK_PROGRESS_OFFER_EVENT,
   TASK_PROGRESS_OPEN_SOURCE_EVENT,
@@ -65,8 +53,6 @@ import {
   buildTaskOutsideGroups,
   countTaskOutside,
   createTaskCard,
-  createTaskGroupHeading,
-  createTaskGroupNote,
   createTaskOffer,
   createTaskShowAll,
   createTaskSourceIcon,
@@ -106,47 +92,32 @@ import {
   getTaskProgress,
   getTaskProgressViewMemo,
   isInDepthRead,
-  isTaskRunLive,
   rememberTaskProgressView,
   subscribeTaskProgress,
   taskQuestionChecklist,
   taskQuestionState,
-  taskReadInDepth,
   type TaskProgressChecklist,
   type TaskProgressViewMemo,
   type TaskProgressQuestion,
   type TaskProgressRecord,
   type TaskRunState,
 } from "./store";
-import {
-  shouldAnimateTaskProgressRow,
-  shouldShowTaskProgress,
-  taskProgressContextApplies,
-  type TaskProgressRowFrame,
-  type TaskProgressVisibilityInput,
-} from "./visibility";
+import type { TaskProgressVisibilityInput } from "./visibility";
 
 /** Paper rows built at a time; more are added as the list scrolls. */
 export const TASK_PROGRESS_WINDOW = 80;
 /** Minimum spacing of store-driven repaints: at most four a second. */
 export const TASK_PROGRESS_REPAINT_MS = 250;
-/** The least height a drag leaves the drawer (less only if less fits). */
-export const TASK_PROGRESS_DRAWER_MIN_PX = 96;
-/** One arrow-key step on the drag handle; Shift makes it four. */
-const DRAWER_KEY_STEP_PX = 16;
-/** Past the transition's own duration, when a missed `transitionend` settles. */
-const SETTLE_GRACE_MS = 80;
-
-const ROW_ID = "llm-task-progress";
-const DRAWER_ID = "llm-task-progress-drawer";
-/** On the shell from the moment the drawer unrolls until it is rolled up. */
-const SHOWN_CLASS = "llm-task-progress-shown";
 /**
  * Dispatched (bubbling) when the user removes a paper from the list; the
  * panel that owns the context bar removes or excludes it.
  */
 export const TASK_PROGRESS_REMOVE_PAPER_EVENT =
   "llm-task-progress-remove-paper";
+
+/** Dispatched (bubbling) when the user puts a removed paper back. */
+export const TASK_PROGRESS_RESTORE_PAPER_EVENT =
+  "llm-task-progress-restore-paper";
 /**
  * Dispatched (bubbling) when the user asks to see a passage in its paper
  * ("Source" on a read, or a citation of the paper); the detail is a
@@ -154,56 +125,6 @@ export const TASK_PROGRESS_REMOVE_PAPER_EVENT =
  */
 export const TASK_PROGRESS_OPEN_PASSAGE_EVENT =
   "llm-task-progress-open-passage";
-/** On the chat shell while the Task progress card is in it. */
-const PRESENT_CLASS = "llm-task-progress-present";
-/** The box the card lowers from and rises into (`createTaskProgressCurtain`). */
-const CURTAIN_CLASS = "llm-task-progress-curtain";
-/** On the chat shell while the card is in it: where the row's curtain stands. */
-const SHELL_CURTAIN_ATTR = "data-task-progress-curtain";
-/** On the panel while the drag handle is held. */
-const RESIZING_CLASS = "llm-task-progress-resizing";
-/** On the row's parent while the row shows: the header drops its divider. */
-const ROW_SHOWN_ATTR = "data-task-progress-row";
-const DRAWER_MAX_VAR = "--llm-task-progress-drawer-max";
-/** The drawer's current height, for the shell's absolutely placed children. */
-const DRAWER_INSET_VAR = "--llm-task-progress-inset";
-
-/**
- * The height the user dragged the drawer to, for this session only. Not a
- * pref: persisted state needs the user's sign-off.
- */
-let rememberedDrawerHeight: number | null = null;
-
-/**
- * The visible Steps block of the current question section, or the visible
- * top-level Steps block for a panel without sections.
- */
-export function findCurrentTaskProgressSteps(
-  root: ParentNode,
-): HTMLElement | null {
-  const inSection = (
-    Array.from(
-      root.querySelectorAll(
-        ".llm-task-progress-question-section .llm-task-progress-steps",
-      ),
-    ) as HTMLElement[]
-  ).find((node) => !node.hidden);
-  if (inSection) return inSection;
-  const top = (
-    Array.from(
-      root.querySelectorAll(".llm-task-progress-steps"),
-    ) as HTMLElement[]
-  ).find(
-    (node) =>
-      !node.hidden && !node.closest(".llm-task-progress-question-section"),
-  );
-  return top || null;
-}
-
-export function resetTaskProgressDrawerHeight(): void {
-  rememberedDrawerHeight = null;
-}
-
 function format(template: string, values: Record<string, string | number>) {
   return t(template).replace(/\{(\w+)\}/g, (match, name: string) =>
     name in values ? String(values[name]) : match,
@@ -894,6 +815,220 @@ function digestJudgmentText(
 }
 
 /**
+ * What question `turn` did with a paper, for its square on the paper map
+ * (`strip.ts`): whether it left the paper out, whether a reader summarized
+ * it or failed to, whether the agent also read its text itself, and the
+ * reader's summary.
+ */
+export function taskPaperTurnFacts(
+  row: TaskProgressPaperRow,
+  turn: number,
+): {
+  excluded: boolean;
+  digested: boolean;
+  digestFailed: boolean;
+  readDirectly: boolean;
+  summary: string;
+} {
+  const entry = row.entry;
+  const turns = !entry
+    ? []
+    : turn
+      ? [entry.turns[turn]].filter(Boolean)
+      : Object.values(entry.turns);
+  const reads = turns.flatMap((record) => record.reads);
+  const digest = paperDigest(reads);
+  return {
+    excluded: decisionForTurn(entry, turn)?.value === "exclude",
+    digested: Boolean(digest?.snippet),
+    digestFailed: Boolean(digest && !digest.snippet),
+    readDirectly: reads.some(
+      (read) => !isHostDigestRead(read) && isInDepthRead(read),
+    ),
+    summary: digest?.snippet ? cleanTaskPaperSnippet(digest.snippet) : "",
+  };
+}
+
+/** What "Source" on a read opens: the read's passage (the panel does the work). */
+export function taskReadPassageTarget(
+  read: TaskPaperReadEvent,
+): Omit<TaskPaperPassageTarget, "itemId" | "libraryID"> {
+  return {
+    rawSnippet: read.snippet || "",
+    cleanedSnippet: read.snippet ? cleanTaskPaperSnippet(read.snippet) : "",
+    label: read.label || "",
+    ...(read.pageIndex !== undefined ? { pageIndex: read.pageIndex } : {}),
+    // A read of the paper as a whole, even a partial one, opens the paper.
+    granularity: taskPaperReadReach(read) ? "full" : read.granularity,
+  };
+}
+
+/**
+ * What "Source" on a cited passage opens: the passage in its own
+ * attachment, falling back to its recorded page; one recorded without its
+ * words, or with only the paper's title, opens the paper at its start.
+ */
+export function taskCitedPassageTarget(
+  passage: TaskAnswerCitation,
+  title: string,
+): Omit<TaskPaperPassageTarget, "itemId" | "libraryID"> {
+  const wholePaper =
+    !passage.quote || isTaskPaperTitleQuote(passage.quote, title);
+  return {
+    rawSnippet: passage.quote,
+    cleanedSnippet: passage.quote,
+    label: formatTaskCitedLabel(passage),
+    ...(passage.pageLabel ? { pageLabel: passage.pageLabel } : {}),
+    ...(passage.pageIndex !== undefined
+      ? { pageIndex: passage.pageIndex }
+      : {}),
+    ...(passage.contextItemId ? { contextItemId: passage.contextItemId } : {}),
+    granularity: wholePaper ? "full" : "passage",
+  };
+}
+
+/** Ask the panel to open a passage of a paper ("Source"). */
+export function dispatchTaskPaperPassage(
+  from: HTMLElement,
+  model: Pick<TaskProgressPaperRow, "itemId" | "libraryID"> & {
+    entry?: Pick<TaskPaperLedgerEntry, "contextItemIds">;
+  },
+  detail: Omit<TaskPaperPassageTarget, "itemId" | "libraryID">,
+): void {
+  const View = (from.ownerDocument?.defaultView as any)?.CustomEvent;
+  if (typeof View !== "function") return;
+  const target: TaskPaperPassageTarget = {
+    itemId: model.itemId,
+    libraryID: model.libraryID,
+    ...detail,
+  };
+  // The passage's own attachment when known; else the paper's first.
+  const contextItemId =
+    detail.contextItemId || model.entry?.contextItemIds?.[0];
+  if (contextItemId) target.contextItemId = contextItemId;
+  from.dispatchEvent(
+    new View(TASK_PROGRESS_OPEN_PASSAGE_EVENT, {
+      bubbles: true,
+      detail: target,
+    }),
+  );
+}
+
+/** One thing a paper's pop-up card says about it (`paperMap.ts`). */
+export type TaskPaperCardEntry = {
+  /**
+   * A reader's summary of a part, a passage the answer cites, a sentence of
+   * the answer naming the paper, or a passage read and not cited. "failed"
+   * is not content: it says a summary of the paper could not be made.
+   */
+  kind: "summary" | "cited" | "named" | "read" | "failed";
+  /** The part's or the passage's label; empty where it has none. */
+  label: string;
+  text: string;
+  /** What "Source" opens, where there is a passage to open. */
+  source?: Omit<TaskPaperPassageTarget, "itemId" | "libraryID">;
+  /** What "Show in answer" lights, where the answer uses it. */
+  show?: TaskProgressShowInAnswerDetail;
+};
+
+/**
+ * Everything question `turn` has to say about one paper, for its pop-up
+ * card: each part's summary, each passage the answer cites, each sentence
+ * of the answer that only names the paper, and each passage read and not
+ * cited. Every one of them: a paper with many is listed in full.
+ */
+export function buildTaskPaperCardEntries(
+  record: TaskProgressRecord | null,
+  row: TaskProgressPaperRow,
+  turn: number,
+): TaskPaperCardEntry[] {
+  const entry = row.entry;
+  if (!entry) return [];
+  const turns = (
+    turn
+      ? [turn]
+      : Object.keys(entry.turns)
+          .map(Number)
+          .filter((value) => Number.isFinite(value))
+          .sort((a, b) => a - b)
+  ).filter((value) => entry.turns[value]);
+  const entries: TaskPaperCardEntry[] = [];
+  let failed = false;
+  for (const digest of paperDigests(
+    turns.flatMap((value) => entry.turns[value].reads),
+  )) {
+    // A summary that failed has nothing to show: it is said once, last.
+    if (!digest.snippet) {
+      failed = true;
+      continue;
+    }
+    const text = cleanTaskPaperSnippet(digest.snippet);
+    if (text)
+      entries.push({ kind: "summary", label: digestPartLabel(digest), text });
+  }
+  for (const value of turns) {
+    const question = record?.questions.find((q) => q.turn === value);
+    const own = entry.turns[value];
+    const model = buildTaskCitedModel({
+      answerCitations: question?.answerCitations,
+      ledgerCitations: own.citations || [],
+      questionCitationIds: record ? questionCitationIds(record, value) : [],
+      reads: visibleReads(own.reads),
+      droppedReads: own.droppedReads || 0,
+      answer: record?.outside?.[value]?.answer || "",
+      paper: {
+        itemId: row.itemId,
+        contextItemIds: entry.contextItemIds || [],
+        creator: row.creator,
+        year: row.year,
+        title: row.title,
+      },
+    });
+    const show = (): TaskProgressShowInAnswerDetail => ({
+      ...(question?.runId ? { runId: question.runId } : {}),
+      key: row.key,
+      ...(row.itemId > 0 ? { itemId: row.itemId } : {}),
+    });
+    for (const passage of model.cited) {
+      const whole =
+        !passage.quote || isTaskPaperTitleQuote(passage.quote, row.title);
+      entries.push({
+        kind: "cited",
+        label: formatTaskCitedLabel(passage),
+        text: whole ? "" : passage.quote,
+        source: taskCitedPassageTarget(passage, row.title),
+        show: {
+          ...show(),
+          citationId: passage.id,
+          texts: [...passage.sentences],
+        },
+      });
+    }
+    for (const quote of model.named) {
+      entries.push({
+        kind: "named",
+        label: "",
+        text: quote.text,
+        show: { ...show(), text: quote.text },
+      });
+    }
+    for (const read of model.uncited) {
+      const text = read.snippet ? cleanTaskPaperSnippet(read.snippet) : "";
+      if (!text) continue;
+      entries.push({
+        kind: "read",
+        label: formatTaskPaperPassageLabel(read, row.title),
+        text,
+        source: taskReadPassageTarget(read),
+      });
+    }
+  }
+  if (failed)
+    entries.push({ kind: "failed", label: "", text: t("Summary failed") });
+  return entries;
+}
+
+/**
  * The few grey words at a paper row's end: "found" for a search hit,
  * "skimmed" for a skim, a failed digest's reason, and nothing once the paper
  * was read, so the title keeps the room. What was read lists under the
@@ -1262,82 +1397,30 @@ function createStatusRing(doc: Document): HTMLElement {
   return ring;
 }
 
-/** The card's header: status ring, label, counts, status pill, chevron. */
+/** The tab's title: "Task progress". */
 export function createTaskProgressRow(doc: Document): HTMLButtonElement {
   const row = el(doc, "button", "llm-task-progress");
-  row.id = ROW_ID;
   row.type = "button";
-  row.hidden = true;
+  row.tabIndex = -1;
   row.dataset.state = "idle";
-  row.setAttribute("aria-expanded", "false");
-  row.setAttribute("aria-controls", DRAWER_ID);
-  const label = el(
-    doc,
-    "strong",
-    "llm-task-progress-label",
-    t("Task progress"),
-  );
-  const count = el(doc, "span", "llm-task-progress-count");
-  const pill = el(doc, "span", "llm-task-progress-pill");
-  pill.hidden = true;
-  const chevron = el(doc, "span", "llm-task-progress-chevron");
-  chevron.setAttribute("aria-hidden", "true");
-  chevron.append(
-    svg(
-      doc,
-      "svg",
-      {
-        width: "15",
-        height: "15",
-        viewBox: "0 0 24 24",
-        fill: "none",
-        stroke: "currentColor",
-        "stroke-width": "2.2",
-        "stroke-linecap": "round",
-        "stroke-linejoin": "round",
-      },
-      [svg(doc, "path", { d: "M6 9l6 6 6-6" })],
-    ),
-  );
-  row.append(createStatusRing(doc), label, count, pill, chevron);
+  row.append(el(doc, "strong", "llm-task-progress-label", t("Task progress")));
   return row;
 }
 
-/**
- * The one Task progress container, first in `#llm-chat-shell`: its header row
- * and, under it, the drawer that unrolls inside the same card.
- */
+/** The tab's one container: its title and, under it, the list. */
 export function createTaskProgressCard(doc: Document): HTMLElement {
-  const card = el(doc, "section", "llm-task-progress-card");
-  card.hidden = true;
+  const card = el(
+    doc,
+    "section",
+    "llm-task-progress-card llm-task-progress-docked",
+  );
   card.append(createTaskProgressRow(doc), createTaskProgressDrawer(doc));
   return card;
 }
 
-/**
- * The curtain the card lowers from and rises into, first in
- * `#llm-chat-shell`. At rest it makes no box (`display: contents`), so the
- * card lays out as the shell's own child; while the row lowers or rises it is
- * a box as tall as the part of the card shown, clipped at its top edge.
- * Hidden, with the card, until the row has something to show.
- */
-export function createTaskProgressCurtain(doc: Document): HTMLElement {
-  const curtain = el(doc, "div", CURTAIN_CLASS);
-  curtain.hidden = true;
-  curtain.dataset.curtain = "closed";
-  curtain.append(createTaskProgressCard(doc));
-  return curtain;
-}
-
-/**
- * The drawer, first in `#llm-chat-shell`: a scrolling body and a drag handle
- * on its bottom edge. Hidden until the row opens it.
- */
+/** The list's scrolling body. */
 export function createTaskProgressDrawer(doc: Document): HTMLElement {
   const drawer = el(doc, "div", "llm-task-progress-drawer");
-  drawer.id = DRAWER_ID;
-  drawer.hidden = true;
-  drawer.dataset.state = "closed";
   drawer.setAttribute("role", "region");
   drawer.setAttribute("aria-label", t("Task progress details"));
   const body = el(doc, "div", "llm-task-progress-drawer-body");
@@ -1360,13 +1443,7 @@ export function createTaskProgressDrawer(doc: Document): HTMLElement {
   const more = el(doc, "div", "llm-task-progress-more");
   more.hidden = true;
   body.append(head, note, steps, list, quiet, more);
-  const grip = el(doc, "div", "llm-task-progress-drawer-grip");
-  grip.tabIndex = 0;
-  grip.title = t("Drag to resize Task progress");
-  grip.setAttribute("role", "separator");
-  grip.setAttribute("aria-orientation", "horizontal");
-  grip.setAttribute("aria-label", t("Resize Task progress"));
-  drawer.append(body, grip);
+  drawer.append(body);
   return drawer;
 }
 
@@ -1420,7 +1497,6 @@ type SectionRefs = QuestionHeadRefs & {
     papersTitle: HTMLElement;
     list: PaperList;
     quiet: HTMLElement;
-    groups: GroupSlot;
     /** Docked: the question's sections as cards. */
     cards: DockedCards | null;
   } | null;
@@ -1437,6 +1513,11 @@ type OutsideCard = TaskCardRefs & { signature: string };
  */
 type DockedCards = {
   steps: TaskCardRefs;
+  /** The current question's steps, as a to-do list. */
+  todo: HTMLElement;
+  /** The current question's paper map. */
+  papers: TaskCardRefs;
+  map: TaskPaperMapHandle | null;
   /** Paper chat: the chat's own paper's "Cited" list. */
   cited: TaskCardRefs;
   citedSignature: string;
@@ -1472,19 +1553,6 @@ type DockedGroupStat = {
 /** Rows an opened fold shows before "Show all". */
 const FOLD_FIRST_ROWS = 25;
 
-/**
- * Where a question's groups go: before its library list (earlier questions,
- * the library's heading) and after it (scholarly search, web, the offer).
- */
-type GroupSlot = {
-  before: HTMLElement;
-  after: HTMLElement;
-  /** What the slot shows now; unchanged, it is not rebuilt. */
-  signature: string;
-  /** Before its rows' keys in the expanded set. */
-  scope: string;
-};
-
 export type TaskProgressViewDeps = {
   setTimeout: (callback: () => void, ms: number) => unknown;
   clearTimeout: (handle: unknown) => void;
@@ -1494,99 +1562,117 @@ export type TaskProgressViewDeps = {
     libraryID: number;
     itemId: number;
   }) => Promise<boolean>;
-  /** Live layout; without it (unit tests) the drawer settles at once. */
-  layout?: TaskProgressLayout;
   /** A paper's "(creator, year)" label; defaults to reading it from Zotero. */
   resolvePaperLabel?: (itemId: number) => string | null;
-  /** The row came or went (its target; it may still be moving). */
-  onVisibilityChange?: (visible: boolean) => void;
+  /**
+   * Builds the paper map of the current question's "Papers" card
+   * (`paperMap.ts`, which reads this module and so is handed in).
+   */
+  createPaperMap?: (params: TaskPaperMapParams) => TaskPaperMapHandle;
 };
 
-export type TaskProgressLayout = {
-  /** The drawer's height transition in ms; 0 when motion is reduced. */
-  motionMs: () => number;
-  /** The row's lowering and rising in ms; 0 when motion is reduced. */
-  curtainMs: () => number;
-  /** The least height the chat keeps below the shown drawer. */
-  chatStripPx: () => number;
-  /** Watch the drawer's size; returns the disconnect. */
-  observeResize: (target: HTMLElement, onResize: () => void) => () => void;
-  /** The chat viewport changed size with the drawer: keep its reading place. */
-  onChatResized: () => void;
+/** What a painted paper map counted. */
+export type TaskPaperMapFacts = {
+  read: number;
+  total: number;
+  /** Papers being read right now. */
+  now: number;
+  live: boolean;
 };
 
-export type TaskProgressDrawerState = "closed" | "opening" | "open" | "closing";
-/** The row: up and gone, lowering, down, or rising. */
-export type TaskProgressCurtainState = TaskProgressDrawerState;
+export type TaskPaperMapParams = {
+  doc: Document;
+  deps: Pick<TaskProgressViewDeps, "setTimeout" | "clearTimeout">;
+  /** A square of a read paper was clicked (not with `card`). */
+  onPick?: (key: string) => void;
+  /** The user searched, filtered or picked: the owner repaints. */
+  onChange: () => void;
+  /** The scroll area that clips the map's hover card, if any. */
+  clip?: () => Element | null;
+  /**
+   * The hover card is the paper's own pop-up card: what the question found
+   * in it, with "Source" and "Show in answer". It sits right above its
+   * square, stays while the pointer is on it, and a click on the square
+   * keeps it open; `onPick` is not called. Without it the card is a short
+   * label and a click picks the paper.
+   */
+  card?: boolean;
+};
+
+export type TaskPaperMapHandle = {
+  /** The search field, the squares, the colour key, the note and the card. */
+  root: HTMLElement;
+  /** The magnifier; the owner places it in its header. */
+  findButton: HTMLButtonElement;
+  /**
+   * Draw the record's papers; `open` false keeps only the search field (when
+   * searching). Null when the record lists no paper.
+   */
+  paint: (
+    record: TaskProgressRecord | null,
+    options: {
+      open: boolean;
+      /** The paper chat's own paper: it cannot leave the scope. */
+      basePaperItemId?: number;
+      /** Papers taken out of the scope: faded, with "Undo" on their card. */
+      removedPaperItemIds?: readonly number[];
+    },
+  ) => TaskPaperMapFacts | null;
+  isFinding: () => boolean;
+  /** Whether a click keeps a paper's pop-up card open. */
+  isCardOpen: () => boolean;
+  closeCard: () => void;
+  /**
+   * Whether the open card's paper was just taken out of the scope: the map
+   * stays for its "Undo", even with no paper left.
+   */
+  isHoldingRemoved: () => boolean;
+  /** Another conversation: nothing is picked, filtered or searched. */
+  reset: () => void;
+  dispose: () => void;
+};
 
 export type TaskProgressViewInput = {
   conversationKey: number | null;
   /** The paper chat's own paper: listed, never removable. */
   basePaperItemId?: number;
+  /** Papers the user took out of the scope and can put back. */
+  removedPaperItemIds?: readonly number[];
   visibility: Omit<TaskProgressVisibilityInput, "planSeen" | "readInDepth">;
   /** False in plain chat: reads are not recorded, only the scope lists. */
   recordsReads: boolean;
-  /**
-   * False while the context bar is not yet set up for the conversation (the
-   * latest question's contexts stand in): a change then is the conversation
-   * loading, and the row takes it without motion. Absent means set up.
-   */
-  composerReady?: boolean;
 };
 
 export type TaskProgressView = {
   setInput: (input: TaskProgressViewInput) => void;
-  setOpen: (open: boolean, options?: { focusRow?: boolean }) => void;
-  /** The state asked for; the drawer may still be animating toward it. */
-  isOpen: () => boolean;
-  drawerState: () => TaskProgressDrawerState;
-  /** Whether the row has something to show; it may still be lowering or rising. */
-  isVisible: () => boolean;
-  curtainState: () => TaskProgressCurtainState;
   /** Repaint now, skipping the coalescing delay. */
   flush: () => void;
   /**
-   * Take the conversation's card as the other view left it (moved between
-   * the chat and the side panel tab): the same questions, rows and folds
-   * open, and the same row at the top.
+   * Take the list as another view of the conversation left it: the same
+   * questions, rows and folds open, and the same row at the top.
    */
   resume: () => void;
   dispose: () => void;
-  /** Paper rows currently in the DOM. */
-  renderedRowCount: () => number;
   /**
    * Show a question's sources: its block open, the rows lit, a single row
    * opened, scrolled into view.
    */
   reveal: (target: { turn: number; keys: readonly string[] }) => void;
+  /**
+   * Show one library paper of the current question: its card and fold open,
+   * its row opened, lit and scrolled into view. False when the question
+   * lists no row for it (not read yet).
+   */
+  revealPaper: (key: string) => boolean;
 };
-
-function createGroupSlot(doc: Document, scope: string): GroupSlot {
-  const before = el(doc, "div", "llm-task-group-before");
-  const after = el(doc, "div", "llm-task-group-after");
-  before.hidden = true;
-  after.hidden = true;
-  return { before, after, signature: "", scope };
-}
 
 export function mountTaskProgressView(params: {
   doc: Document;
   row: HTMLButtonElement;
   drawer: HTMLElement;
-  shell: HTMLElement;
-  chatBox: HTMLElement;
-  /** Receives Escape while focus is anywhere in the panel. */
-  keyTarget: HTMLElement;
   deps: TaskProgressViewDeps;
-  /**
-   * Docked in the standalone window's side panel tab: the drawer is always
-   * open and fills the tab, the row is its heading, and how it is left is
-   * not remembered for the chat's own card.
-   */
-  docked?: boolean;
 }): TaskProgressView {
-  const { doc, row, drawer, shell, chatBox, keyTarget, deps } = params;
-  const docked = params.docked === true;
+  const { doc, row, drawer, deps } = params;
   // A not-done row's paper labels, read once per item while the view lives,
   // so a repaint never looks them up again.
   const readPaperLabel = deps.resolvePaperLabel || resolveTaskPaperLabel;
@@ -1599,9 +1685,6 @@ export function mountTaskProgressView(params: {
   const body = drawer.querySelector(
     ".llm-task-progress-drawer-body",
   ) as HTMLElement;
-  const grip = drawer.querySelector(
-    ".llm-task-progress-drawer-grip",
-  ) as HTMLElement;
   const head = drawer.querySelector(".llm-task-progress-head") as HTMLElement;
   const note = drawer.querySelector(".llm-task-progress-note") as HTMLElement;
   const steps = drawer.querySelector(".llm-task-progress-steps") as HTMLElement;
@@ -1610,13 +1693,8 @@ export function mountTaskProgressView(params: {
   const quiet = drawer.querySelector(
     ".llm-task-progress-quiet",
   ) as HTMLElement | null;
-  const countEl = row.querySelector(".llm-task-progress-count") as HTMLElement;
-  const pillEl = row.querySelector(
-    ".llm-task-progress-pill",
-  ) as HTMLElement | null;
+
   const card = row.closest(".llm-task-progress-card") as HTMLElement | null;
-  const curtain = (card &&
-    row.closest(`.${CURTAIN_CLASS}`)) as HTMLElement | null;
 
   let input: TaskProgressViewInput = {
     conversationKey: null,
@@ -1629,15 +1707,11 @@ export function mountTaskProgressView(params: {
     },
     recordsReads: true,
   };
-  let open = false;
-  let visible = false;
-  /** The visibility last told to `onVisibilityChange`; null before the first. */
-  let toldVisible: boolean | null = null;
+  let visible: boolean | null = null;
   let disposed = false;
   let paintTimer: unknown = null;
   let lastPaint = -Infinity;
   let paintedVersion = -1;
-  let seenCollapseSeq = 0;
   let limit = TASK_PROGRESS_WINDOW;
   /** The drawer's own list: the current question's papers. */
   const mainList: PaperList = {
@@ -1646,8 +1720,6 @@ export function mountTaskProgressView(params: {
     ordered: [],
     scope: "",
   };
-  /** The current question's groups, around the drawer's own list. */
-  const mainSlot: GroupSlot = createGroupSlot(doc, "");
   /** Rows a marker asked to show: lit under their question. */
   let highlight: { turn: number; keys: Set<string> } | null = null;
   let expanded = new Set<string>();
@@ -1676,7 +1748,7 @@ export function mountTaskProgressView(params: {
     version: number;
     sections: TaskProgressSection[];
   } | null = null;
-  /** The conversation's remembered card was open: reopen it once shown. */
+  /** The remembered place is still to be applied. */
   let restorePending = false;
   /**
    * Until when a remembered place may still be applied: a list laid out
@@ -1684,12 +1756,12 @@ export function mountTaskProgressView(params: {
    */
   let restoreUntil = 0;
   const RESTORE_WINDOW_MS = 1000;
-  const startRestore = (pending: boolean) => {
-    restorePending = pending;
-    restoreUntil = pending ? deps.now() + RESTORE_WINDOW_MS : 0;
+  const startRestore = () => {
+    restorePending = true;
+    restoreUntil = deps.now() + RESTORE_WINDOW_MS;
   };
-  /** Docked: put the list at its remembered place once it is laid out. */
-  const restoreDockedPlace = (attempt = 0) => {
+  /** Put the list at its remembered place once it is laid out. */
+  const restoreListPlace = (attempt = 0) => {
     if (!restorePending || disposed) return;
     if (deps.now() > restoreUntil) {
       restorePending = false;
@@ -1698,7 +1770,7 @@ export function mountTaskProgressView(params: {
     if (!(Number(body.clientHeight) > 0) || !record()) {
       // Not laid out yet (the tab is still being shown): try again shortly.
       if (attempt < 10)
-        deps.setTimeout(() => restoreDockedPlace(attempt + 1), 50);
+        deps.setTimeout(() => restoreListPlace(attempt + 1), 50);
       return;
     }
     restorePending = false;
@@ -1773,11 +1845,9 @@ export function mountTaskProgressView(params: {
     const key = input.conversationKey;
     if (!key || disposed) return;
     // A list that is not laid out (a tab in the background) has no place.
-    const placed = open && Number(body.clientHeight) > 0;
+    const placed = visible && Number(body.clientHeight) > 0;
     const top = placed ? topOfList() : null;
     rememberTaskProgressView(key, {
-      // Docked, the list is always open: moved back, the chat's opens.
-      open: docked || open,
       expanded: Array.from(expanded),
       openFolds: Array.from(openFolds),
       questions: Array.from(unrolled),
@@ -1785,8 +1855,6 @@ export function mountTaskProgressView(params: {
       closedCards: Array.from(closedCards),
       showAllFolds: Array.from(showAllFolds),
       limit,
-      collapseSeq: seenCollapseSeq,
-      // A closed drawer keeps the place it was left at.
       ...(placed ? { scrollTop: Math.round(Number(body.scrollTop) || 0) } : {}),
       ...(top ? { top } : {}),
     });
@@ -1853,422 +1921,12 @@ export function mountTaskProgressView(params: {
     limit = Math.max(TASK_PROGRESS_WINDOW, memo?.limit || 0);
   };
 
-  /** Docked, it shows for any paper or library chat (not WebChat). */
-  const dockedApplies = () =>
+  /** The list shows for any paper or library chat (not WebChat). */
+  const computeVisible = () =>
+    Boolean(input.conversationKey) &&
     (input.visibility.conversationKind === "global" ||
       input.visibility.conversationKind === "paper") &&
     !input.visibility.isWebChat;
-  const computeVisible = (current: TaskProgressRecord | null) =>
-    Boolean(input.conversationKey) &&
-    (docked
-      ? dockedApplies()
-      : shouldShowTaskProgress({
-          ...input.visibility,
-          planSeen: Boolean(current?.planSeen),
-          readInDepth: taskReadInDepth(current),
-        }));
-
-  /** What this paint stands on: how the next change of the row moves. */
-  const rowFrame = (
-    current: TaskProgressRecord | null,
-  ): TaskProgressRowFrame => ({
-    identity: [
-      input.conversationKey ?? "",
-      input.visibility.conversationKind,
-      input.visibility.isWebChat,
-    ].join("\u0000"),
-    shown: visible,
-    contextApplies: taskProgressContextApplies(input.visibility),
-    // Papers read in depth show the row in a Library chat as steps do: a
-    // live run's first one lowers it, history's puts it in place.
-    runSteps:
-      Boolean(current?.planSeen) ||
-      (input.visibility.conversationKind === "global" &&
-        taskReadInDepth(current)),
-    composerReady: input.composerReady !== false,
-    runLive: isTaskRunLive(current),
-    userChoice: input.visibility.userChoice,
-  });
-  /** The previous paint's frame; null before the first. */
-  let lastFrame: TaskProgressRowFrame | null = null;
-
-  // -------------------------------------------------------------------------
-  // Drawer motion
-  // -------------------------------------------------------------------------
-
-  let drawerState: TaskProgressDrawerState = "closed";
-  let settleTimer: unknown = null;
-
-  const heightOf = (node: HTMLElement): number =>
-    node.getBoundingClientRect?.().height ?? 0;
-
-  const setDrawerState = (next: TaskProgressDrawerState) => {
-    drawerState = next;
-    drawer.dataset.state = next;
-  };
-
-  const clearSettleTimer = () => {
-    if (settleTimer === null) return;
-    deps.clearTimeout(settleTimer);
-    settleTimer = null;
-  };
-
-  /** End the motion: open at its natural height, or rolled up and hidden. */
-  const settle = () => {
-    clearSettleTimer();
-    drawer.style.height = "";
-    if (drawerState === "opening") setDrawerState("open");
-    if (drawerState === "closing") {
-      setDrawerState("closed");
-      drawer.hidden = true;
-      shell.classList.remove(SHOWN_CLASS);
-      shell.style.setProperty(DRAWER_INSET_VAR, "");
-    }
-  };
-
-  const applyDrawerHeight = (height: number | null) => {
-    if (height === null) {
-      drawer.style.setProperty(DRAWER_MAX_VAR, "");
-      grip.removeAttribute("aria-valuenow");
-      return;
-    }
-    drawer.style.setProperty(DRAWER_MAX_VAR, `${Math.round(height)}px`);
-    grip.setAttribute("aria-valuenow", `${Math.round(height)}`);
-  };
-
-  /**
-   * Unroll or roll up the drawer. Height moves between two measured pixel
-   * values (from wherever it is now, so a reversal mid-way is smooth); the
-   * inline height is released once the motion ends.
-   */
-  const moveDrawer = (target: "open" | "closed", animated: boolean) => {
-    const from = drawerState === "closed" ? 0 : heightOf(drawer);
-    if (target === "open") {
-      applyDrawerHeight(rememberedDrawerHeight);
-      drawer.hidden = false;
-      shell.classList.add(SHOWN_CLASS);
-    }
-    setDrawerState(target === "open" ? "opening" : "closing");
-    const ms = animated && deps.layout ? deps.layout.motionMs() : 0;
-    if (!(ms > 0)) {
-      settle();
-      return;
-    }
-    let to = 0;
-    if (target === "open") {
-      drawer.style.height = "";
-      to = heightOf(drawer);
-    }
-    drawer.style.height = `${from}px`;
-    // Flush layout so the transition starts from `from`.
-    heightOf(drawer);
-    drawer.style.height = `${to}px`;
-    clearSettleTimer();
-    settleTimer = deps.setTimeout(settle, ms + SETTLE_GRACE_MS);
-  };
-
-  const applyOpen = (
-    next: boolean,
-    animated = true,
-    options: { remember?: boolean } = {},
-  ) => {
-    // The card must keep its height while the row lowers: finish lowering.
-    if (curtainState === "opening") settleCurtain("open");
-    open = next;
-    row.setAttribute("aria-expanded", next ? "true" : "false");
-    moveDrawer(next ? "open" : "closed", animated);
-    if (options.remember !== false) remember();
-  };
-
-  const onTransitionEnd = (event: Event) => {
-    if (event.target !== drawer) return;
-    if ((event as TransitionEvent).propertyName !== "height") return;
-    if (drawerState === "opening" || drawerState === "closing") settle();
-  };
-
-  const onDrawerResize = () => {
-    if (drawerState === "closed") return;
-    shell.style.setProperty(
-      DRAWER_INSET_VAR,
-      `${Math.round(heightOf(drawer))}px`,
-    );
-    deps.layout?.onChatResized();
-  };
-  const stopObservingDrawer =
-    deps.layout?.observeResize(drawer, onDrawerResize) || (() => undefined);
-
-  // -------------------------------------------------------------------------
-  // The row lowering and rising
-  // -------------------------------------------------------------------------
-
-  /** Up and gone at mount: `createTaskProgressCurtain` builds it hidden. */
-  let curtainState: TaskProgressCurtainState = row.hidden ? "closed" : "open";
-  let curtainTimer: unknown = null;
-  /** The curtain's height with the row down, measured as a motion starts. */
-  let curtainOpenPx = 0;
-
-  const clearCurtainTimer = () => {
-    if (curtainTimer === null) return;
-    deps.clearTimeout(curtainTimer);
-    curtainTimer = null;
-  };
-
-  /**
-   * The shell says where the row stands while it is in the flow: its gap
-   * under the header is taken back only while the row lowers or is down
-   * (never in the pose a lowering starts from), and moves with the row.
-   */
-  const syncShellCurtain = () => {
-    const value = shell.classList.contains(PRESENT_CLASS) ? curtainState : null;
-    if (shell.getAttribute(SHELL_CURTAIN_ATTR) === value) return;
-    if (value) shell.setAttribute(SHELL_CURTAIN_ATTR, value);
-    else shell.removeAttribute(SHELL_CURTAIN_ATTR);
-  };
-
-  const setCurtainState = (next: TaskProgressCurtainState) => {
-    curtainState = next;
-    if (curtain && curtain.dataset.curtain !== next)
-      curtain.dataset.curtain = next;
-    syncShellCurtain();
-  };
-
-  /** The row's boxes are in the flow from the moment it lowers until it is up. */
-  const setRowPresent = (present: boolean) => {
-    if (row.hidden !== !present) row.hidden = !present;
-    if (card && card.hidden !== !present) card.hidden = !present;
-    if (curtain && curtain.hidden !== !present) curtain.hidden = !present;
-    if (shell.classList.contains(PRESENT_CLASS) !== present)
-      shell.classList.toggle(PRESENT_CLASS, present);
-    syncShellCurtain();
-  };
-
-  /** End the motion, or skip it: the row down at its own height, or gone. */
-  function settleCurtain(target: "open" | "closed") {
-    clearCurtainTimer();
-    if (curtain?.style.height) curtain.style.height = "";
-    if (card?.style.height) card.style.height = "";
-    setCurtainState(target);
-    setRowPresent(target === "open");
-    // Nothing to roll the drawer up toward once the row itself is gone.
-    if (target === "closed") closeAtOnce();
-  }
-
-  /**
-   * Lower or raise the row. The curtain's height moves between measured
-   * pixel heights while the card, rigid inside it, slides by its own height
-   * (the CSS), so the card's lower edge rides the curtain's. A reversal
-   * mid-way runs both back from where they are. Without motion (reduced, no
-   * layout, or a change that must not move) it settles at once.
-   */
-  const moveCurtain = (target: "open" | "closed", animated: boolean) => {
-    if (curtainState === target) return;
-    const ms =
-      animated && curtain && card && deps.layout ? deps.layout.curtainMs() : 0;
-    if (!(ms > 0) || !curtain || !card) {
-      settleCurtain(target);
-      return;
-    }
-    if (curtainState === (target === "open" ? "opening" : "closing")) return;
-    clearCurtainTimer();
-    if (target === "open") {
-      if (curtainState === "closed") {
-        // The pose it lowers from: the card above the curtain's top edge.
-        setRowPresent(true);
-        curtain.style.height = "";
-        curtainOpenPx = heightOf(curtain);
-        curtain.style.height = "0px";
-        heightOf(curtain); // Flush, so the motion starts from here.
-      }
-      curtain.style.height = `${curtainOpenPx}px`;
-      setCurtainState("opening");
-    } else {
-      if (curtainState === "open") {
-        // The card rises as it stands, an open drawer in it included.
-        card.style.height = `${heightOf(card)}px`;
-        setCurtainState("closing");
-        curtain.style.height = "";
-        curtainOpenPx = heightOf(curtain);
-        curtain.style.height = `${curtainOpenPx}px`;
-        heightOf(curtain);
-      } else {
-        setCurtainState("closing");
-      }
-      curtain.style.height = "0px";
-    }
-    // Flush once more: the curtain and the card start moving together.
-    heightOf(curtain);
-    curtainTimer = deps.setTimeout(() => {
-      curtainTimer = null;
-      settleCurtain(curtainState === "closing" ? "closed" : "open");
-    }, ms + SETTLE_GRACE_MS);
-  };
-
-  const onCurtainTransitionEnd = (event: Event) => {
-    if (event.target !== curtain) return;
-    if ((event as TransitionEvent).propertyName !== "height") return;
-    if (curtainState === "opening") settleCurtain("open");
-    else if (curtainState === "closing") settleCurtain("closed");
-  };
-
-  /** Every frame the row moves, the chat keeps its bottom or reading place. */
-  const onCurtainResize = () => {
-    if (curtainState !== "opening" && curtainState !== "closing") return;
-    deps.layout?.onChatResized();
-  };
-  const stopObservingCurtain =
-    (curtain && deps.layout?.observeResize(curtain, onCurtainResize)) ||
-    (() => undefined);
-
-  // -------------------------------------------------------------------------
-  // Drag handle
-  // -------------------------------------------------------------------------
-
-  let drag: {
-    startY: number;
-    startHeight: number;
-    min: number;
-    max: number;
-    height: number;
-    moved: boolean;
-  } | null = null;
-
-  /** From the least height to all the chat can give while keeping its strip. */
-  const dragBounds = () => {
-    const current = heightOf(drawer);
-    const strip = deps.layout?.chatStripPx() ?? 0;
-    const max = Math.max(0, current + Math.max(0, heightOf(chatBox) - strip));
-    return { current, min: Math.min(TASK_PROGRESS_DRAWER_MIN_PX, max), max };
-  };
-
-  const clamp = (value: number, min: number, max: number) =>
-    Math.max(min, Math.min(max, value));
-
-  const commitDrawerHeight = (height: number) => {
-    rememberedDrawerHeight = Math.round(height);
-    applyDrawerHeight(rememberedDrawerHeight);
-  };
-
-  const onDragMove = (event: Event) => {
-    if (!drag) return;
-    const pointerY = Number((event as MouseEvent).clientY);
-    if (!Number.isFinite(pointerY)) return;
-    drag.height = clamp(
-      drag.startHeight + (pointerY - drag.startY),
-      drag.min,
-      drag.max,
-    );
-    drag.moved = true;
-    applyDrawerHeight(drag.height);
-    event.preventDefault?.();
-    event.stopPropagation?.();
-  };
-
-  const endDrag = () => {
-    if (!drag) return;
-    const ended = drag;
-    drag = null;
-    doc.removeEventListener?.("mousemove", onDragMove, true);
-    doc.removeEventListener?.("mouseup", endDrag, true);
-    doc.defaultView?.removeEventListener?.("blur", endDrag);
-    keyTarget.classList.remove(RESIZING_CLASS);
-    try {
-      (grip as any).releaseCapture?.();
-    } catch {
-      // Gecko can throw if capture was already released.
-    }
-    if (ended.moved) commitDrawerHeight(ended.height);
-  };
-
-  const onGripMouseDown = (event: Event) => {
-    const pointer = event as MouseEvent;
-    if (pointer.button !== 0 || drawerState !== "open") return;
-    const bounds = dragBounds();
-    drag = {
-      startY: pointer.clientY,
-      startHeight: bounds.current,
-      min: bounds.min,
-      max: bounds.max,
-      height: bounds.current,
-      moved: false,
-    };
-    grip.setAttribute("aria-valuemin", `${Math.round(bounds.min)}`);
-    grip.setAttribute("aria-valuemax", `${Math.round(bounds.max)}`);
-    keyTarget.classList.add(RESIZING_CLASS);
-    try {
-      (grip as any).setCapture?.(true);
-    } catch {
-      // The document listeners keep the drag going without capture.
-    }
-    doc.addEventListener?.("mousemove", onDragMove, true);
-    doc.addEventListener?.("mouseup", endDrag, true);
-    doc.defaultView?.addEventListener?.("blur", endDrag);
-    event.preventDefault?.();
-    event.stopPropagation?.();
-  };
-
-  const onGripKeyDown = (event: Event) => {
-    const key = (event as KeyboardEvent).key;
-    if (drawerState !== "open") return;
-    const bounds = dragBounds();
-    const step = (event as KeyboardEvent).shiftKey
-      ? DRAWER_KEY_STEP_PX * 4
-      : DRAWER_KEY_STEP_PX;
-    let next: number | null = null;
-    if (key === "ArrowUp") next = bounds.current - step;
-    if (key === "ArrowDown") next = bounds.current + step;
-    if (key === "Home") next = bounds.min;
-    if (key === "End") next = bounds.max;
-    if (next === null) return;
-    commitDrawerHeight(clamp(next, bounds.min, bounds.max));
-    event.preventDefault?.();
-    event.stopPropagation?.();
-  };
-
-  /** Double-click: back to fitting the content, up to the chat's strip. */
-  const onGripDoubleClick = (event: Event) => {
-    rememberedDrawerHeight = null;
-    applyDrawerHeight(null);
-    event.preventDefault?.();
-    event.stopPropagation?.();
-  };
-
-  /** What "Source" on a read opens: the read's passage (the panel does the work). */
-  const readPassageTarget = (
-    read: TaskPaperReadEvent,
-  ): Omit<TaskPaperPassageTarget, "itemId" | "libraryID"> => ({
-    rawSnippet: read.snippet || "",
-    cleanedSnippet: read.snippet ? cleanTaskPaperSnippet(read.snippet) : "",
-    label: read.label || "",
-    ...(read.pageIndex !== undefined ? { pageIndex: read.pageIndex } : {}),
-    // A read of the paper as a whole, even a partial one, opens the paper.
-    granularity: taskPaperReadReach(read) ? "full" : read.granularity,
-  });
-
-  /**
-   * What "Source" on a cited passage opens: the passage in its own
-   * attachment, falling back to its recorded page; one recorded without its
-   * words, or with only the paper's title, opens the paper at its start.
-   */
-  const citedPassageTarget = (
-    passage: TaskAnswerCitation,
-    title: string,
-  ): Omit<TaskPaperPassageTarget, "itemId" | "libraryID"> => {
-    const wholePaper =
-      !passage.quote || isTaskPaperTitleQuote(passage.quote, title);
-    return {
-      rawSnippet: passage.quote,
-      cleanedSnippet: passage.quote,
-      label: formatTaskCitedLabel(passage),
-      ...(passage.pageLabel ? { pageLabel: passage.pageLabel } : {}),
-      ...(passage.pageIndex !== undefined
-        ? { pageIndex: passage.pageIndex }
-        : {}),
-      ...(passage.contextItemId
-        ? { contextItemId: passage.contextItemId }
-        : {}),
-      granularity: wholePaper ? "full" : "passage",
-    };
-  };
 
   /**
    * A library paper's "Cited" list's links: Source opens the passage or read
@@ -2295,13 +1953,13 @@ export function mountTaskProgressView(params: {
       readText: (read) =>
         read.snippet ? cleanTaskPaperSnippet(read.snippet) : "",
       onOpenPassage: (passage, button) =>
-        dispatchOpenPassage(
+        dispatchTaskPaperPassage(
           button,
           model,
-          citedPassageTarget(passage, model.title),
+          taskCitedPassageTarget(passage, model.title),
         ),
       onOpenRead: (read, button) =>
-        dispatchOpenPassage(button, model, readPassageTarget(read)),
+        dispatchTaskPaperPassage(button, model, taskReadPassageTarget(read)),
       onShowPassage: (passage) =>
         dispatchFrom(from(), TASK_PROGRESS_SHOW_IN_ANSWER_EVENT, {
           ...showDetail(),
@@ -2360,32 +2018,6 @@ export function mountTaskProgressView(params: {
     });
   };
 
-  const dispatchOpenPassage = (
-    from: HTMLElement,
-    model: Pick<TaskProgressPaperRow, "itemId" | "libraryID"> & {
-      entry?: Pick<TaskPaperLedgerEntry, "contextItemIds">;
-    },
-    detail: Omit<TaskPaperPassageTarget, "itemId" | "libraryID">,
-  ) => {
-    const View = (doc.defaultView as any)?.CustomEvent;
-    if (typeof View !== "function") return;
-    const target: TaskPaperPassageTarget = {
-      itemId: model.itemId,
-      libraryID: model.libraryID,
-      ...detail,
-    };
-    // The passage's own attachment when known; else the paper's first.
-    const contextItemId =
-      detail.contextItemId || model.entry?.contextItemIds?.[0];
-    if (contextItemId) target.contextItemId = contextItemId;
-    from.dispatchEvent(
-      new View(TASK_PROGRESS_OPEN_PASSAGE_EVENT, {
-        bubbles: true,
-        detail: target,
-      }),
-    );
-  };
-
   /** A document's citation of the paper: its section; a click opens the paper. */
   const documentCitationButton = (
     model: TaskProgressPaperRow,
@@ -2402,7 +2034,7 @@ export function mountTaskProgressView(params: {
       event.preventDefault?.();
       event.stopPropagation?.();
       if (link.disabled) return;
-      dispatchOpenPassage(link, model, {
+      dispatchTaskPaperPassage(link, model, {
         rawSnippet: "",
         cleanedSnippet: "",
         label: section,
@@ -2831,25 +2463,17 @@ export function mountTaskProgressView(params: {
     const sections = sectionsOf(current);
     rowsPastWindow = false;
     if (sections.length) {
-      // Each question's block lists its own papers, in the chat's card as in
-      // the side panel tab.
+      // Each question's block lists its own papers.
       clearList(mainList);
-      paintGroups(mainSlot, null, 0, false);
       more.hidden = true;
       setQuiet(quiet, false);
       renderDockedQuestions(sections);
       return;
     }
-    const groups = sections.length ? groupsFor(sections[0]) : null;
-    const rows = groupedRows(currentRows(current, sections), groups);
-    if (mainSlot.before.nextSibling !== list)
-      body.insertBefore(mainSlot.before, list);
-    if (mainSlot.after.previousSibling !== more)
-      body.insertBefore(mainSlot.after, more.nextSibling);
+    const rows = currentRows(current, sections);
     const shown = renderRows(mainList, rows);
     const noReads = answeredWithoutReads(current, input.recordsReads);
-    setQuiet(quiet, noReads && !(groups && drawerLists(groups).earlier.length));
-    paintGroups(mainSlot, groups, rows.length, noReads);
+    setQuiet(quiet, noReads);
     const truncated = current?.scope?.listing?.truncated
       ? current.scope.listing.totalItems - current.scope.listing.listedItems
       : 0;
@@ -2871,22 +2495,6 @@ export function mountTaskProgressView(params: {
       passageLabel: formatTaskPaperPassageLabel,
     });
     return groups;
-  };
-
-  /**
-   * The drawer's lists of a question's groups: what earlier questions read,
-   * then the scholarly search's and the web's.
-   */
-  const drawerLists = (groups: TaskOutsideGroups) => {
-    const all = (group: TaskSourceGroup) => [...group.used, ...group.unused];
-    const reused = [...all(groups.scholarly), ...all(groups.web)].filter(
-      (row) => row.fromTurn,
-    );
-    return {
-      earlier: [...reused, ...groups.earlierLibrary],
-      scholarly: all(groups.scholarly).filter((row) => !row.fromTurn),
-      web: all(groups.web).filter((row) => !row.fromTurn),
-    };
   };
 
   /**
@@ -2926,7 +2534,7 @@ export function mountTaskProgressView(params: {
     if (!section) return;
     highlight = { turn: target.turn, keys: new Set(target.keys) };
     const owner = sectionRefs.get(section.id);
-    const scope = owner?.body?.groups.scope || `${section.id}\u0000`;
+    const scope = owner?.body?.list.scope || `${section.id}\u0000`;
     const groups = groupsFor(section);
     if (groups) {
       // Docked: open the cards holding the rows, and their folds.
@@ -2955,7 +2563,6 @@ export function mountTaskProgressView(params: {
       closedCards.delete(cardKey(scope, "cited"));
     if (section.current) foldedCurrent.delete(section.id);
     else if (!section.current) unrolled.add(section.id);
-    if (!docked && !open) setOpen(true);
     renderList(current);
     remember();
     const run = () => {
@@ -2968,6 +2575,65 @@ export function mountTaskProgressView(params: {
     if (typeof win?.requestAnimationFrame === "function")
       win.requestAnimationFrame(run);
     else run();
+  };
+
+  const revealPaper = (key: string): boolean => {
+    const current = record();
+    const sections = sectionsOf(current);
+    const found = sections.find((entry) => entry.current);
+    if (!found) return false;
+    // The current question lists the drawer's own rows (as it is painted).
+    const section = { ...found, rows: currentRows(current, sections) };
+    const groups = groupsFor(section);
+    const library = dockedLibrary(section, groups);
+    const listed = library.settled ? library.used : library.unused;
+    const folded = library.settled ? library.unused : [];
+    const inFold = folded.findIndex((row) => row.key === key);
+    const index =
+      inFold >= 0 ? inFold : listed.findIndex((row) => row.key === key);
+    if (index < 0) return false;
+    foldedCurrent.delete(section.id);
+    limit = Math.max(limit, index + 1);
+    const find = () => {
+      const parts = sectionRefs.get(section.id)?.body;
+      return (
+        parts?.list.rowsByKey.get(key) ||
+        parts?.cards?.unused.rowsByKey.get(key) ||
+        null
+      );
+    };
+    const open = () => {
+      const scope = sectionRefs.get(section.id)?.body?.list.scope;
+      if (scope === undefined) return;
+      closedCards.delete(cardKey(scope, "library"));
+      if (inFold >= 0) {
+        openFolds.add(foldKey(scope, "library"));
+        if (inFold >= FOLD_FIRST_ROWS)
+          showAllFolds.add(foldKey(scope, "library"));
+      }
+    };
+    // The section's own block exists once painted; then its card and fold
+    // open, and then the row is there to open.
+    renderList(current);
+    open();
+    renderList(current);
+    let refs = find();
+    if (!refs) return false;
+    expanded.add(expandKey(refs));
+    renderList(current);
+    refs = find() || refs;
+    // A row built before it was asked for is still shut.
+    refs.summary.setAttribute("aria-expanded", "true");
+    refs.details.hidden = false;
+    renderDetails(refs);
+    remember();
+    const li = refs.li;
+    li.scrollIntoView?.({ block: "nearest" });
+    // Lit once per ask: the class goes and comes back so the light restarts.
+    li.classList.remove("llm-task-paper-revealed");
+    void li.offsetWidth;
+    li.classList.add("llm-task-paper-revealed");
+    return true;
   };
 
   const sourceRowContext = (
@@ -3017,7 +2683,7 @@ export function mountTaskProgressView(params: {
       onOpenLibraryRead: (read: TaskPaperReadEvent) => {
         if (!row.library) return;
         const snippet = read.snippet ? cleanTaskPaperSnippet(read.snippet) : "";
-        dispatchOpenPassage(
+        dispatchTaskPaperPassage(
           from(),
           {
             itemId: row.library.itemId,
@@ -3080,128 +2746,6 @@ export function mountTaskProgressView(params: {
       citedFoldOpen: handlers.foldOpen,
       onToggleCitedFold: handlers.onToggleFold,
     };
-  };
-
-  /**
-   * A question's groups around its library list: from earlier questions and
-   * the library's heading before it, the scholarly search, the web and the
-   * offer after it. Nothing without groups.
-   */
-  const paintGroups = (
-    slot: GroupSlot,
-    groups: TaskOutsideGroups | null,
-    libraryCount: number,
-    fromEarlier: boolean,
-  ) => {
-    const lists = groups ? drawerLists(groups) : null;
-    const signature = groups
-      ? JSON.stringify([
-          lists,
-          groups.why,
-          groups.empty,
-          groups.librarySearched,
-          groups.offer,
-          libraryCount,
-          fromEarlier,
-          [...expanded].filter((key) => key.startsWith(`${slot.scope}src:`)),
-          highlight?.turn === groups.turn ? [...highlight.keys] : null,
-        ])
-      : "";
-    if (signature === slot.signature) return;
-    slot.signature = signature;
-    if (!groups) {
-      slot.before.replaceChildren();
-      slot.after.replaceChildren();
-      slot.before.hidden = true;
-      slot.after.hidden = true;
-      return;
-    }
-    const list = (rows: TaskSourceRow[]) => {
-      const ol = el(doc, "ol", "llm-task-progress-list llm-task-group-list");
-      ol.setAttribute("role", "list");
-      for (const row of rows) {
-        ol.append(
-          createTaskSourceRow(
-            row,
-            sourceRowContext(
-              { scope: slot.scope, host: slot.after },
-              groups,
-              row,
-            ),
-          ),
-        );
-      }
-      return ol;
-    };
-    const { earlier, scholarly, web } = lists!;
-    const before: HTMLElement[] = [];
-    const after: HTMLElement[] = [];
-    if (earlier.length) {
-      before.push(
-        createTaskGroupHeading(
-          doc,
-          t("From earlier questions"),
-          earlier.length,
-        ),
-      );
-      if (fromEarlier)
-        before.push(
-          createTaskGroupNote(
-            doc,
-            "llm-task-group-note",
-            t("Answered from earlier reading. No papers were opened again."),
-          ),
-        );
-      before.push(list(earlier));
-    }
-    if (libraryCount) {
-      before.push(
-        createTaskGroupHeading(doc, t("In your library"), libraryCount),
-      );
-    } else if (groups.librarySearched) {
-      before.push(
-        createTaskGroupHeading(doc, t("In your library")),
-        createTaskGroupNote(
-          doc,
-          "llm-task-group-empty",
-          t("Searched. Nothing relevant to this question."),
-        ),
-      );
-    }
-    const outsideGroups: Array<["paper" | "web", string, TaskSourceRow[]]> = [
-      ["paper", t("Scholarly search"), scholarly],
-      ["web", t("Web"), web],
-    ];
-    for (const [kind, label, rows] of outsideGroups) {
-      if (!rows.length) {
-        if (groups.empty.includes(kind))
-          after.push(
-            createTaskGroupHeading(doc, label),
-            createTaskGroupNote(
-              doc,
-              "llm-task-group-empty",
-              t("Searched. Nothing relevant to this question."),
-            ),
-          );
-        continue;
-      }
-      after.push(createTaskGroupHeading(doc, label, rows.length));
-      const why = groups.why[kind];
-      if (why) after.push(createTaskWhyOutside(doc, why));
-      after.push(list(rows));
-    }
-    if (groups.offer) {
-      after.push(
-        createTaskOffer(doc, (what) => {
-          const detail: TaskProgressOfferDetail = { what };
-          dispatchFrom(slot.after, TASK_PROGRESS_OFFER_EVENT, detail);
-        }),
-      );
-    }
-    slot.before.replaceChildren(...before);
-    slot.after.replaceChildren(...after);
-    slot.before.hidden = !before.length;
-    slot.after.hidden = !after.length;
   };
 
   /** The one line a question answered from earlier reading shows instead of its papers. */
@@ -3522,6 +3066,55 @@ export function mountTaskProgressView(params: {
   };
 
   /** Paper chat: build or patch a question's "Cited" card. */
+  /** Every paper map built, so the view's end disposes them. */
+  const paperMaps = new Set<TaskPaperMapHandle>();
+  const disposePaperMap = (cards: DockedCards | null | undefined) => {
+    if (!cards?.map) return;
+    paperMaps.delete(cards.map);
+    cards.map.dispose();
+    cards.map = null;
+  };
+
+  /**
+   * The "Papers" card of the current question: the paper map. It stays at
+   * the top of the list while the rows scroll, as long as it takes less than
+   * half of the list's height, so the map is in view next to the row it
+   * opened.
+   */
+  const paintPapersCard = (
+    cards: DockedCards,
+    scope: string,
+    section: TaskProgressSection,
+  ) => {
+    const current = record();
+    const open = !closedCards.has(cardKey(scope, "papers"));
+    const facts =
+      section.current && cards.map ? cards.map.paint(current, { open }) : null;
+    cards.papers.root.hidden = !facts;
+    let pinned = false;
+    if (facts) {
+      patchTaskCard(cards.papers, {
+        title: t("Papers"),
+        counts:
+          facts.live || current?.runState !== "idle"
+            ? format("{read} of {total} read", {
+                read: facts.read,
+                total: facts.total,
+              })
+            : format("{count} in scope", { count: facts.total }),
+        open,
+        empty: false,
+      });
+      const height = cards.papers.root.offsetHeight;
+      pinned = open && height > 0 && height <= body.clientHeight * 0.5;
+      // A row asked into view stops under the pinned card, not behind it.
+      const padding = pinned ? `${height + 8}px` : "";
+      if (body.style.scrollPaddingTop !== padding)
+        body.style.scrollPaddingTop = padding;
+    }
+    cards.papers.root.classList.toggle("llm-task-map-card-pinned", pinned);
+  };
+
   const paintOwnPaperCard = (
     cards: DockedCards,
     scope: string,
@@ -3592,6 +3185,24 @@ export function mountTaskProgressView(params: {
       return refs;
     };
     const steps = card("steps");
+    const papers = card("papers");
+    papers.root.classList.add("llm-task-map-card");
+    papers.root.hidden = true;
+    const map =
+      deps.createPaperMap?.({
+        doc,
+        deps,
+        onPick: (key) => {
+          revealPaper(key);
+        },
+        onChange: () => renderList(record()),
+        clip: () => body,
+      }) || null;
+    if (map) {
+      papers.root.insertBefore(map.findButton, papers.body);
+      papers.body.append(map.root);
+      paperMaps.add(map);
+    }
     const cited = card("cited");
     cited.root.classList.add("llm-task-cited-card");
     cited.root.hidden = true;
@@ -3609,6 +3220,9 @@ export function mountTaskProgressView(params: {
     const offer = el(doc, "div", "llm-task-offer-slot");
     const cards: DockedCards = {
       steps,
+      todo: createTaskTodoList(doc, t("To-do list")),
+      papers,
+      map,
       cited,
       citedSignature: "",
       library,
@@ -3629,6 +3243,7 @@ export function mountTaskProgressView(params: {
     };
     root.append(
       steps.root,
+      papers.root,
       cited.root,
       library.root,
       cards.paper.root,
@@ -3645,32 +3260,60 @@ export function mountTaskProgressView(params: {
   ) => {
     const cards = parts.cards!;
     const scope = parts.list.scope;
-    // Steps first.
+    // Steps first. The current question's are its to-do list.
     const checklist = section.checklist;
     cards.steps.root.hidden = !checklist;
     if (checklist) {
-      patchTaskCard(cards.steps, {
-        title: t("Steps"),
-        counts:
+      const stepsOpen = !closedCards.has(cardKey(scope, "steps"));
+      if (section.current) {
+        const total =
+          checklist.total > 0 ? checklist.total : checklist.steps.length;
+        const done =
           checklist.total > 0
-            ? format("{done}/{total} steps", {
-                done: checklist.done,
-                total: checklist.total,
-              })
-            : "",
-        open: !closedCards.has(cardKey(scope, "steps")),
-        empty: false,
-      });
-      if (!cards.steps.body.hidden) {
-        if (parts.steps.parentElement !== cards.steps.body)
-          cards.steps.body.append(parts.steps);
-        parts.steps.hidden = false;
-        renderChecklistSteps(doc, parts.steps, checklist, {
-          resolvePaperLabel,
-          inStepsCard: true,
+            ? checklist.done
+            : checklist.steps.filter((step) => step.status === "completed")
+                .length;
+        patchTaskCard(cards.steps, {
+          title: t("To-do"),
+          counts: format("{done} of {total} done", { done, total }),
+          open: stepsOpen,
+          empty: false,
         });
+        if (!cards.steps.body.hidden) {
+          if (cards.todo.parentElement !== cards.steps.body)
+            cards.steps.body.replaceChildren(cards.todo);
+          renderTaskTodoSteps(
+            doc,
+            cards.todo,
+            checklistTodoSteps(checklist, { resolvePaperLabel }),
+          );
+        }
+      } else {
+        patchTaskCard(cards.steps, {
+          title: t("Steps"),
+          counts:
+            checklist.total > 0
+              ? format("{done}/{total} steps", {
+                  done: checklist.done,
+                  total: checklist.total,
+                })
+              : "",
+          open: stepsOpen,
+          empty: false,
+        });
+        if (!cards.steps.body.hidden) {
+          if (parts.steps.parentElement !== cards.steps.body)
+            cards.steps.body.replaceChildren(parts.steps);
+          parts.steps.hidden = false;
+          renderChecklistSteps(doc, parts.steps, checklist, {
+            resolvePaperLabel,
+            inStepsCard: true,
+          });
+        }
       }
     }
+    // Then the current question's paper map: the index of the rows below.
+    paintPapersCard(cards, scope, section);
     paintOwnPaperCard(cards, scope, section);
     const groups = groupsFor(section);
     const library = dockedLibrary(section, groups);
@@ -3761,7 +3404,13 @@ export function mountTaskProgressView(params: {
     const order = dockedStats(library, groups).map((stat) =>
       stat.key === "library" ? cards.library.root : cards[stat.key].root,
     );
-    const wanted = [cards.steps.root, cards.cited.root, ...order, cards.offer];
+    const wanted = [
+      cards.steps.root,
+      cards.papers.root,
+      cards.cited.root,
+      ...order,
+      cards.offer,
+    ];
     let cursor = cards.steps.root as HTMLElement | null;
     for (const node of wanted) {
       if (node !== cursor) parts.root.insertBefore(node, cursor);
@@ -3947,6 +3596,7 @@ export function mountTaskProgressView(params: {
     if (refs.head.getAttribute("aria-expanded") !== expandedText)
       refs.head.setAttribute("aria-expanded", expandedText);
     if (!shown) {
+      disposePaperMap(refs.body?.cards);
       refs.body?.root.remove();
       refs.body = null;
       return;
@@ -3960,22 +3610,13 @@ export function mountTaskProgressView(params: {
       host.setAttribute("role", "list");
       const quietLine = el(doc, "div", "llm-task-progress-quiet");
       quietLine.hidden = true;
-      const groups = createGroupSlot(doc, `${refs.id}\u0000`);
-      root.append(
-        sectionSteps,
-        title,
-        groups.before,
-        host,
-        quietLine,
-        groups.after,
-      );
+      root.append(quietLine);
       refs.root.append(root);
       refs.body = {
         root,
         steps: sectionSteps,
         papersTitle: title,
         quiet: quietLine,
-        groups,
         list: {
           host,
           rowsByKey: new Map(),
@@ -3985,7 +3626,6 @@ export function mountTaskProgressView(params: {
         cards: null,
       };
       // The cards hold the steps and every list; the quiet line leads.
-      root.replaceChildren(quietLine);
       refs.body.cards = createDockedCards(`${refs.id}\u0000`, root);
       root.classList.add("llm-task-cards");
     }
@@ -4015,6 +3655,7 @@ export function mountTaskProgressView(params: {
     const ids = new Set(sections.map((section) => section.id));
     for (const [id, refs] of sectionRefs) {
       if (ids.has(id)) continue;
+      disposePaperMap(refs.body?.cards);
       refs.root.remove();
       sectionRefs.delete(id);
     }
@@ -4062,94 +3703,26 @@ export function mountTaskProgressView(params: {
     const current = record();
     adoptRecord(current);
     paintedVersion = current?.version ?? -1;
-    visible = computeVisible(current);
-    const frame = rowFrame(current);
-    const animated = shouldAnimateTaskProgressRow(lastFrame, frame);
-    // Only a new target or another conversation moves the row; any other
-    // repaint lets a motion under way run through.
-    const target = visible ? "open" : "closed";
-    const placeRow =
-      !lastFrame ||
-      lastFrame.identity !== frame.identity ||
-      lastFrame.shown !== frame.shown ||
-      (curtainState !== target &&
-        curtainState !== (visible ? "opening" : "closing"));
-    lastFrame = frame;
+    const wasVisible = visible;
+    visible = computeVisible();
+    // Only a change is written: a source's page hides the list meanwhile.
+    if (card && wasVisible !== visible) card.hidden = !visible;
     // Unchanged values are not written: a same-value write is still a DOM
-    // mutation, and a streaming answer must cause none here. The row's own
-    // boxes follow the curtain (`moveCurtain`), below.
-    // The card is the separation under the header: the header's own divider
-    // gives way while it shows.
-    const rowHost = (row.closest(".llm-panel") ||
-      row.parentElement) as HTMLElement | null;
-    if (rowHost) {
-      const shownAttr = visible ? "shown" : null;
-      if (rowHost.getAttribute(ROW_SHOWN_ATTR) !== shownAttr) {
-        if (shownAttr) rowHost.setAttribute(ROW_SHOWN_ATTR, shownAttr);
-        else rowHost.removeAttribute(ROW_SHOWN_ATTR);
-      }
-    }
+    // mutation, and a streaming answer must cause none here.
     const state = displayedTaskRunState(current);
     if (row.dataset.state !== state) row.dataset.state = state;
     const countText = formatTaskProgressCount(current, input.recordsReads);
-    if (countEl.textContent !== countText) countEl.textContent = countText;
     const pillText = taskRunStatePill(state);
-    if (pillEl) {
-      if (pillEl.textContent !== pillText) pillEl.textContent = pillText;
-      if (pillEl.hidden !== !pillText) pillEl.hidden = !pillText;
-      if (pillEl.dataset.tone !== state) pillEl.dataset.tone = state;
-    }
     const ariaLabel = [t("Task progress"), pillText, countText]
       .filter(Boolean)
       .join(", ");
     if (row.getAttribute("aria-label") !== ariaLabel)
       row.setAttribute("aria-label", ariaLabel);
-    // The row rises with an open drawer in it, rolled up once the row is up.
-    if (placeRow) moveCurtain(target, animated);
-    if (toldVisible !== visible) {
-      toldVisible = visible;
-      deps.onVisibilityChange?.(visible);
-    }
     if (!visible) return;
-    if (docked) {
-      renderHead(current);
-      renderList(current);
-      if (!open) applyOpen(true, false, { remember: false });
-      // Once the tab is laid out: in the background it has no place yet.
-      restoreDockedPlace();
-      return;
-    }
-    if (current && current.collapseSeq !== seenCollapseSeq) {
-      seenCollapseSeq = current.collapseSeq;
-      if (open) {
-        endDrag();
-        applyOpen(false);
-      }
-    }
-    if (restorePending && deps.now() > restoreUntil) restorePending = false;
-    if (restorePending) {
-      restorePending = false;
-      restoreOpen(current);
-    }
-    renderHead(current);
-    if (open) renderList(current);
-  };
-
-  /**
-   * Reopen the drawer as this conversation's card was left, without motion:
-   * unless an answer started since, which collapses it as it would have here.
-   */
-  const restoreOpen = (current: TaskProgressRecord | null) => {
-    const key = input.conversationKey;
-    const memo = key ? getTaskProgressViewMemo(key) : null;
-    if (!memo?.open || open || !current) return;
-    if (memo.collapseSeq !== current.collapseSeq) return;
-    seenCollapseSeq = current.collapseSeq;
     renderHead(current);
     renderList(current);
-    applyOpen(true, false, { remember: false });
-    restorePlace(memo);
-    remember();
+    // Once the tab is laid out: in the background it has no place yet.
+    restoreListPlace();
   };
 
   const schedule = () => {
@@ -4177,51 +3750,12 @@ export function mountTaskProgressView(params: {
     paint();
   };
 
-  /**
-   * Close without motion: the row hid (remembered), or the panel moved on to
-   * another conversation (the one left keeps its state).
-   */
-  const closeAtOnce = (options: { remember?: boolean } = {}) => {
-    endDrag();
-    if (open) applyOpen(false, false, options);
-    else if (drawerState === "closing") settle();
-  };
-
-  const setOpen = (next: boolean, options?: { focusRow?: boolean }) => {
-    if (disposed) return;
-    if (next && !visible) return;
-    if (next === open) return;
-    if (next) {
-      // Built before the drawer unrolls, so its height is measured with it.
-      const current = record();
-      seenCollapseSeq = current?.collapseSeq ?? seenCollapseSeq;
-      renderHead(current);
-      renderList(current);
-    } else {
-      endDrag();
-    }
-    applyOpen(next);
-    if (!next && options?.focusRow) row.focus?.({ preventScroll: true });
-  };
-
-  const onRowClick = (event: Event) => {
-    event.preventDefault?.();
-    if (docked) return;
-    setOpen(!open);
-  };
-  const onKeyDown = (event: Event) => {
-    const key = (event as KeyboardEvent).key;
-    if (key !== "Escape" || !open || docked) return;
-    event.preventDefault?.();
-    event.stopPropagation?.();
-    setOpen(false, { focusRow: true });
-  };
   /** The reader used the list: its place is theirs, not the remembered one. */
   const onReaderInput = () => {
     restorePending = false;
   };
   const onScroll = () => {
-    if (!open) return;
+    if (!visible) return;
     growWindow();
     remember();
   };
@@ -4239,83 +3773,51 @@ export function mountTaskProgressView(params: {
     if (key !== input.conversationKey) return;
     const current = record();
     adoptRecord(current);
-    // The answer started: collapse now, not at the next coalesced paint.
-    if (!docked && current && current.collapseSeq !== seenCollapseSeq) {
-      seenCollapseSeq = current.collapseSeq;
-      if (open) {
-        endDrag();
-        applyOpen(false);
-      }
-    }
     if (current && current.version === paintedVersion) return;
     schedule();
   });
-  row.addEventListener("click", onRowClick);
-  keyTarget.addEventListener("keydown", onKeyDown);
   body.addEventListener("scroll", onScroll);
   for (const type of ["mousedown", "wheel", "keydown"])
     body.addEventListener(type, onReaderInput);
-  drawer.addEventListener("transitionend", onTransitionEnd);
-  curtain?.addEventListener("transitionend", onCurtainTransitionEnd);
-  grip.addEventListener("mousedown", onGripMouseDown);
-  grip.addEventListener("keydown", onGripKeyDown);
-  grip.addEventListener("dblclick", onGripDoubleClick);
 
   return {
     setInput(next) {
       if (disposed) return;
       const switched = next.conversationKey !== input.conversationKey;
-      if (switched) closeAtOnce({ remember: false });
       input = next;
       if (switched) {
         clearList(mainList);
         clearHistory();
         highlight = null;
-        paintGroups(mainSlot, null, 0, false);
         mineruKnown.clear();
         mineruAsked.clear();
-        // The conversation shown now comes back as its card was left, in
-        // the chat or in the side panel tab.
+        // The conversation shown now comes back as its list was left.
         const memo = next.conversationKey
           ? getTaskProgressViewMemo(next.conversationKey)
           : null;
         adoptMemo(memo);
         namedCache.clear();
-        startRestore(docked || Boolean(memo?.open));
-        seenCollapseSeq = record()?.collapseSeq ?? 0;
+        startRestore();
         seenEpoch = record()?.epoch ?? 0;
       }
       flush();
     },
-    setOpen,
     resume() {
       if (disposed || !input.conversationKey) return;
       const memo = getTaskProgressViewMemo(input.conversationKey);
       if (!memo) return;
-      // The other view had the list: take it as it was left there.
-      if (!docked && open) applyOpen(false, false, { remember: false });
       adoptMemo(memo);
-      startRestore(docked || memo.open);
+      startRestore();
       flush();
     },
     reveal,
-    isOpen: () => open,
-    drawerState: () => drawerState,
-    isVisible: () => visible,
-    curtainState: () => curtainState,
+    revealPaper,
     flush,
-    renderedRowCount: () =>
-      mainList.ordered.length +
-      Array.from(sectionRefs.values()).reduce(
-        (total, section) =>
-          total +
-          (section.body?.list.ordered.length || 0) +
-          (section.body?.cards?.unused.ordered.length || 0),
-        0,
-      ),
     dispose() {
       if (disposed) return;
       disposed = true;
+      for (const map of Array.from(paperMaps)) map.dispose();
+      paperMaps.clear();
       unsubscribe();
       // A closed standalone window's clearTimeout throws, as its setTimeout
       // does (`schedule`); its timers died with it. Each clear is guarded so
@@ -4328,21 +3830,9 @@ export function mountTaskProgressView(params: {
         }
       };
       if (paintTimer !== null) clearing(() => deps.clearTimeout(paintTimer));
-      endDrag();
-      clearing(clearSettleTimer);
-      clearing(clearCurtainTimer);
-      stopObservingDrawer();
-      stopObservingCurtain();
-      row.removeEventListener("click", onRowClick);
-      keyTarget.removeEventListener("keydown", onKeyDown);
       body.removeEventListener("scroll", onScroll);
       for (const type of ["mousedown", "wheel", "keydown"])
         body.removeEventListener(type, onReaderInput);
-      drawer.removeEventListener("transitionend", onTransitionEnd);
-      curtain?.removeEventListener("transitionend", onCurtainTransitionEnd);
-      grip.removeEventListener("mousedown", onGripMouseDown);
-      grip.removeEventListener("keydown", onGripKeyDown);
-      grip.removeEventListener("dblclick", onGripDoubleClick);
     },
   };
 }

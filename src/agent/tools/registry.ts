@@ -1,4 +1,3 @@
-import { isEphemeralConversationKey } from "../../shared/conversationKeySpace";
 import { defaultInvocationPlan } from "../authorization/invocationPlan";
 import { RETIRED_TOOL_HINTS } from "../context/toolNames";
 import type { ActionContractService } from "../contracts/actionContract";
@@ -18,6 +17,32 @@ import type {
 } from "../types";
 import { InvocationController } from "./execution/controller";
 import { createSyntheticErrorResult } from "./execution/results";
+import { readLibrariesOfItems } from "../../utils/zoteroLibraryItems";
+
+/**
+ * The Zotero item numbers a tool call names, at any depth of its arguments:
+ * values under a key that ends in "Id" or "Ids" (itemId, itemIds,
+ * contextItemId, attachmentId, noteId, ...). Keys that name another kind of
+ * object are left out.
+ */
+function itemNumbersIn(value: unknown, found = new Set<number>()): Set<number> {
+  if (Array.isArray(value)) {
+    for (const entry of value) itemNumbersIn(entry, found);
+  } else if (value && typeof value === "object") {
+    for (const [key, entry] of Object.entries(value)) {
+      if (
+        /ids?$/i.test(key) &&
+        !/(library|collection|conversation|search|group|tag)/i.test(key)
+      ) {
+        for (const id of Array.isArray(entry) ? entry : [entry]) {
+          if (typeof id === "number") found.add(id);
+        }
+      }
+      itemNumbersIn(entry, found);
+    }
+  }
+  return found;
+}
 function assertPortableModelToolSchema(spec: ToolSpec): void {
   if (spec.exposure === "internal") return;
 
@@ -120,13 +145,13 @@ const MODEL_TOOL_DESCRIPTIONS: Readonly<Record<string, string>> = {
   library_retrieve:
     "Retrieve ranked paper evidence from a library scope with explicit coverage.",
   paper_read:
-    "Read or search the turn's papers; mode:targeted with query finds passages. Write query and queryVariants in the paper's language (its section titles show it), adding the user's language only if it differs and helps; several variants (synonyms, specific terms, both languages) widen coverage. For figure crops use mode:figures and figureLabels (e.g. ['Figure 1']); extracts from the source PDF without requiring MinerU. To show a returned figure in the chat answer, put its answerToken on its own line. Preserve the active attachment; a sibling PDF's cache is not the same source.",
+    "Read or search the turn's papers; mode:targeted with query finds passages. Write query and queryVariants in the paper's language (its section titles show it), adding the user's language only if it differs and helps; several variants (synonyms, specific terms, both languages) widen coverage. For figure crops use mode:figures and figureLabels (e.g. ['Figure 1']); extracts from the source PDF without requiring MinerU. Show a figure or panel using its returned token on its own line. Preserve the active attachment; a sibling PDF's cache is not the same source.",
   library_update:
     "Change tags, metadata, memberships, parents, or Related links; kind:'collection' creates, renames, moves, or deletes a collection, kind:'attachment' renames, relinks, or deletes one, kind:'savedSearch' saves or deletes one. A membership move removes its named source. kind:'metadata' with itemId and itemType (not inside metadata) changes the item type; the card names the fields it drops.",
   context_read:
     "Read stored context. source:'conversation': omit messageId to list chat messages, set it to read one. source:'tool_result': read a trh_ handle; omit path for metadata. Continue with offset or textOffset=nextTextOffset.",
   past_chat_read:
-    "Read a past chat the user attached in this conversation, by its id (e.g. upstream:123). Omit message to list the user's questions with message numbers; set message to read from it on. Continue with nextMessage, or textOffset=nextTextOffset. Set query to a few distinctive words to find messages that contain all of them.",
+    'Read a past chat the user attached in this conversation, by its id (e.g. upstream:123), or the side chat open beside this conversation (chat "sidechat") when the user refers to it. Omit message to list the user\'s questions with message numbers; set message to read from it on. Continue with nextMessage, or textOffset=nextTextOffset. Set query to a few distinctive words to find messages that contain all of them.',
   past_chat_search:
     "Find the user's earlier chats in this library by distinctive words, plus paperItemId, withinDays or mode when named. Use it for an earlier chat that is not attached; follow the result's hint.",
   past_chat_attach:
@@ -171,24 +196,6 @@ function modelToolSpec(spec: ToolSpec): ToolSpec {
   };
 }
 
-/**
- * A temporary side chat (an ephemeral conversation key) never writes durable
- * rows. Every tool that can change the library or reach past it
- * (external_effect: library writes, note writes, batches, undo, scripts,
- * commands) is withheld from such a request, and so is the paper selection
- * card (literature_review): it reads, but its Import button writes.
- */
-export function isToolWithheldForEphemeralRequest(
-  tool: Pick<AgentToolDefinition<any, any>, "spec">,
-  request: Pick<AgentRuntimeRequest, "conversationKey">,
-): boolean {
-  return (
-    (tool.spec.executionClass === "external_effect" ||
-      tool.spec.name === "literature_review") &&
-    isEphemeralConversationKey(request.conversationKey)
-  );
-}
-
 export class AgentToolRegistry {
   private readonly tools = new Map<string, AgentToolDefinition<any, any>>();
 
@@ -203,9 +210,7 @@ export class AgentToolRegistry {
   ): AgentToolDefinition<any, any>[] {
     return Array.from(this.tools.values()).filter(
       (tool) =>
-        this.isModelVisibleTool(tool) &&
-        tool.isAvailable?.(request) !== false &&
-        !isToolWithheldForEphemeralRequest(tool, request),
+        this.isModelVisibleTool(tool) && tool.isAvailable?.(request) !== false,
     );
   }
 
@@ -232,10 +237,6 @@ export class AgentToolRegistry {
           this.isModelVisibleTool(tool) && tool.spec.localAgentOnly !== true,
       )
       .map((tool) => modelToolSpec(tool.spec));
-  }
-
-  listToolDefinitions(): AgentToolDefinition<any, any>[] {
-    return Array.from(this.tools.values());
   }
 
   listToolsForRequest(request: AgentRuntimeRequest): ToolSpec[] {
@@ -281,10 +282,7 @@ export class AgentToolRegistry {
           : `Unknown tool: ${call.name}`,
       );
     }
-    if (
-      tool.isAvailable?.(context.request) === false ||
-      isToolWithheldForEphemeralRequest(tool, context.request)
-    ) {
+    if (tool.isAvailable?.(context.request) === false) {
       return createSyntheticErrorResult(
         call,
         `${call.name} is not available for this request`,
@@ -320,6 +318,10 @@ export class AgentToolRegistry {
         { inputRejected: true },
       );
     }
+    // The model may name an item of a group Zotero has not read yet (a
+    // number from an earlier turn); no tool can look that item up until
+    // Zotero has read its library.
+    await readLibrariesOfItems(itemNumbersIn(toolArguments));
     const validation = tool.validate(toolArguments);
     if (!validation.ok) {
       return createSyntheticErrorResult(

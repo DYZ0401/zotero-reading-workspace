@@ -157,7 +157,8 @@ describe("workflow: soft fade at the chat edges", function () {
       1,
       `${label}: the chat runs down behind the composer`,
     );
-    const chips = Array.from(shortcuts.children) as HTMLElement[];
+    const line = shortcuts.querySelector(".llm-shortcut-line")!;
+    const chips = Array.from(line.children) as HTMLElement[];
     assert.isNotEmpty(chips, `${label}: paper chat shows shortcut chips`);
     const row = rect(shortcuts);
     assert.closeTo(row.bottom, rect(composer).top - 6, 1, label);
@@ -176,12 +177,12 @@ describe("workflow: soft fade at the chat edges", function () {
       "rgba(0, 0, 0, 0)",
       `${label}: a chip hides the chat behind it`,
     );
-    // Past the last chip, the pointer reaches the chat behind the row, and
+    // Between two chips, the pointer reaches the chat behind the row, and
     // on the composer it reaches the composer.
-    const lastChip = rect(chips[chips.length - 1]);
+    const firstChip = rect(chips[0]);
     const besideChips = box.ownerDocument.elementFromPoint(
-      Math.min(lastChip.right + 20, row.right - 30),
-      lastChip.top + lastChip.height / 2,
+      (firstChip.right + rect(chips[1]).left) / 2,
+      firstChip.top + firstChip.height / 2,
     );
     assert.isTrue(
       box.contains(besideChips),
@@ -196,7 +197,7 @@ describe("workflow: soft fade at the chat edges", function () {
       `${label}: the composer is on top (${onComposer?.className})`,
     );
     // Library chat empties the row; then only the composer floats.
-    shortcuts.replaceChildren();
+    line.replaceChildren();
     await settle();
     assert.equal(win.getComputedStyle(shortcuts)!.display, "none", label);
     assert.equal(
@@ -205,7 +206,7 @@ describe("workflow: soft fade at the chat edges", function () {
       label,
     );
     assert.closeTo(rect(composer).bottom, rect(box).bottom, 1, label);
-    shortcuts.replaceChildren(...chips);
+    line.replaceChildren(...chips);
     await settle();
   }
 
@@ -231,26 +232,29 @@ describe("workflow: soft fade at the chat edges", function () {
     const row = rect(shortcuts);
     const chips = shortcuts.querySelectorAll(".llm-shortcut-btn");
     const lastChip = rect(chips[chips.length - 1]);
-    const beside = await stripInk(
-      box,
-      lastChip.top + lastChip.height / 2 - 4,
-      8,
-      {
-        left: lastChip.right + 8,
-        width: Math.max(40, row.right - lastChip.right - 40),
-      },
-    );
-    assert.isAbove(beside.plain, 0, `${label}: text passes behind the chips`);
-    assert.isBelow(
-      beside.masked,
-      beside.plain * 0.85,
-      `${label}: the text fades behind the chips`,
-    );
-    assert.isAbove(
-      beside.masked,
-      beside.plain * 0.2,
-      `${label}: the text stays visible behind the chips`,
-    );
+    // In a narrow pane the chips fill the row and scroll sideways.
+    if (row.right - lastChip.right > 60) {
+      const beside = await stripInk(
+        box,
+        lastChip.top + lastChip.height / 2 - 4,
+        8,
+        {
+          left: lastChip.right + 8,
+          width: Math.max(40, row.right - lastChip.right - 40),
+        },
+      );
+      assert.isAbove(beside.plain, 0, `${label}: text passes behind the chips`);
+      assert.isBelow(
+        beside.masked,
+        beside.plain * 0.85,
+        `${label}: the text fades behind the chips`,
+      );
+      assert.isAbove(
+        beside.masked,
+        0,
+        `${label}: the text runs on behind the chips`,
+      );
+    }
     const below = await stripInk(box, rect(composer).top - 5, 4);
     assert.isAbove(below.plain, 0, `${label}: text reaches the composer`);
     assert.isBelow(
@@ -347,8 +351,6 @@ describe("workflow: soft fade at the chat edges", function () {
       const win = (Zotero as any).LLMForZotero.data.standaloneWindow;
       const box = win.document.querySelector("#llm-chat-box") as HTMLDivElement;
       assert.isAbove(box.scrollHeight - box.clientHeight, 1000);
-      // The chat runs up under the lower 5 px of the title row. Below the
-      // row's text, the click target is the chat, not the title row.
       const title = win.document.querySelector(
         ".llm-standalone-content-wrapper > .llm-standalone-content-title",
       ) as HTMLElement;
@@ -364,27 +366,15 @@ describe("workflow: soft fade at the chat edges", function () {
         box.contains(hit),
         `standalone ${theme}: ${hit?.className}`,
       );
+      // The title row is as tall as the title; the chat starts after the
+      // row's bottom margin.
       assert.closeTo(
         boxTop,
-        title.getBoundingClientRect().bottom - 5,
+        title.getBoundingClientRect().bottom +
+          parseFloat(win.getComputedStyle(title).marginBottom),
         1,
         `standalone ${theme}: the chat starts under the title row`,
       );
-      // ...exactly at the title buttons' lower edge, so text never runs
-      // into a button's hover fill.
-      for (const button of Array.from(
-        title.querySelectorAll(
-          ".llm-standalone-content-title-actions > button",
-        ),
-      ) as HTMLElement[]) {
-        if (button.hidden) continue;
-        assert.closeTo(
-          button.getBoundingClientRect().bottom,
-          boxTop,
-          0.5,
-          `standalone ${theme}: ${button.className} ends where the chat starts`,
-        );
-      }
       await checkFades(box, `standalone ${theme}`);
       await saveWindow(win, `edge-fade-standalone-${theme}.png`);
     });

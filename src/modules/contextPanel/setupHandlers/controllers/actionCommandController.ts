@@ -116,7 +116,6 @@ type ActionCommandControllerDeps = {
   getDoSend: () => (() => Promise<void>) | null;
   closeRetryModelMenu: () => void;
   closeModelMenu: () => void;
-  closeReasoningMenu: () => void;
   closeHistoryNewMenu: () => void;
   closeHistoryMenu: () => void;
   closeResponseMenu: () => void;
@@ -147,8 +146,6 @@ export function createActionCommandController(
   clearCommandChip: () => void;
   clearCommandRowSelection: () => boolean;
   getActiveCommandAction: () => { name: string } | null;
-  activateSideQuestion: () => void;
-  isSideQuestionActive: () => boolean;
   consumeForcedSkillIds: () => string[] | undefined;
   handleInlineCommand: (actionName: string, params: string) => Promise<void>;
   consumeActiveActionToken: () => boolean;
@@ -170,7 +167,6 @@ export function createActionCommandController(
   let forcedSkillId: string | null = null;
   let activeCommandAction: ActionPickerItem | null = null;
   // The "/btw" chip: the next send asks its question in a new side chat.
-  let sideQuestionActive = false;
 
   const setStatus = (message: string, level: StatusLevel) => {
     deps.setStatusMessage?.(message, level);
@@ -259,6 +255,9 @@ export function createActionCommandController(
     slashMenuActiveIndex = 0;
     setFloatingMenuOpen(slashMenu, SLASH_MENU_OPEN_CLASS, true);
     updateSlashMenuSelection();
+    // The menu's arrow, Enter and Tab keys are the composer's, so the
+    // keyboard goes there however the menu was opened (the + button too).
+    inputBox.focus({ preventScroll: true });
   };
 
   const closeSlashMenu = () => {
@@ -409,7 +408,6 @@ export function createActionCommandController(
     if (!isFloatingMenuOpen(slashMenu)) {
       deps.closeRetryModelMenu();
       deps.closeModelMenu();
-      deps.closeReasoningMenu();
       deps.closeHistoryNewMenu();
       deps.closeHistoryMenu();
       deps.closeResponseMenu();
@@ -774,31 +772,16 @@ export function createActionCommandController(
     });
   };
 
-  // The command row holds one chip (a skill, a command, or "/btw"), so
-  // clearing the row clears whichever it holds.
+  // The command row holds one chip (a skill or a command), so clearing the
+  // row clears whichever it holds.
   const clearForcedSkill = (): void => {
     forcedSkillId = null;
-    sideQuestionActive = false;
     clearCommandRowState({ body, inputBox });
   };
 
   const clearCommandChip = (): void => {
     activeCommandAction = null;
-    sideQuestionActive = false;
     clearCommandRowState({ body, inputBox });
-  };
-
-  const activateSideQuestion = (): void => {
-    clearForcedSkill();
-    clearCommandChip();
-    sideQuestionActive = true;
-    activateCommandRowState({
-      body,
-      inputBox,
-      label: SIDE_QUESTION_COMMAND,
-      kind: "command",
-      dispatchInput: dispatchComposerInput,
-    });
   };
 
   const dispatchComposerInput = (): void => {
@@ -907,6 +890,14 @@ export function createActionCommandController(
     actionName: string,
     params: string,
   ): Promise<void> => {
+    // The panel's own setting command, for every runtime (sendFlowController).
+    if (actionName === "autocompact") {
+      inputBox.value = params.trim()
+        ? `/autocompact ${params.trim()}`
+        : "/autocompact";
+      await deps.getDoSend()?.();
+      return;
+    }
     // A runtime on the external turn host takes the command as its own.
     if (
       usesExternalTurnHost(deps.getRuntimeConversationSystem()) ||
@@ -1032,10 +1023,6 @@ export function createActionCommandController(
     clearForcedSkill,
     clearCommandChip,
     clearCommandRowSelection: () => {
-      if (sideQuestionActive) {
-        clearCommandChip();
-        return true;
-      }
       if (forcedSkillId) {
         clearForcedSkill();
         return true;
@@ -1047,8 +1034,6 @@ export function createActionCommandController(
       return false;
     },
     getActiveCommandAction: () => activeCommandAction,
-    activateSideQuestion,
-    isSideQuestionActive: () => sideQuestionActive,
     consumeForcedSkillIds: () => {
       if (!forcedSkillId) return undefined;
       const ids = [forcedSkillId];

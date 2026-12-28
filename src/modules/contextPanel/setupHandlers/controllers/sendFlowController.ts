@@ -1,4 +1,6 @@
+import { preparingStatus } from "../../footerStatus";
 import { PENDING_RESET_REFUSAL } from "../../runtimeSessionReset";
+import { isAutoCompactCommandText } from "../../autoCompactCommand";
 import { appLogger } from "../../../../core/logging";
 import {
   usesExternalTurnHost,
@@ -199,26 +201,7 @@ type SendFlowControllerDeps = {
     conversationKey: number,
     system: RuntimeConversationSystem,
   ) => Promise<boolean>;
-  normalizeConversationTitleSeed: (raw: unknown) => string;
   getConversationKey: (item: Zotero.Item) => number;
-  getConversationWriteGeneration?: (conversationKey: number) => number;
-  /** Stamps a runtime conversation's title in that runtime's store. */
-  touchRuntimeConversationTitle: (
-    system: RuntimeConversationSystem,
-    conversationKey: number,
-    title: string,
-    generation?: number,
-  ) => Promise<void>;
-  touchGlobalConversationTitle: (
-    conversationKey: number,
-    title: string,
-    generation?: number,
-  ) => Promise<void>;
-  touchPaperConversationTitle: (
-    conversationKey: number,
-    title: string,
-    generation?: number,
-  ) => Promise<void>;
   getSelectedProfile: () => SelectedProfile | null;
   getCurrentModelName: () => string;
   isScreenshotUnsupportedModel: (
@@ -241,6 +224,13 @@ type SendFlowControllerDeps = {
   sendQuestion: (
     opts: import("../../types").SendQuestionOptions,
   ) => Promise<void>;
+  /** Runs `/autocompact …` for the chat; no turn starts. */
+  runAutoCompactCommand?: (params: {
+    item: Zotero.Item;
+    text: string;
+    profile: SelectedProfile | null;
+    advanced: AdvancedModelParams | undefined;
+  }) => Promise<void>;
   retainClaudeRuntime?: (body: Element, item: Zotero.Item) => Promise<void>;
   retainPinnedImageState: (itemId: number) => void;
   retainPaperState: (itemId: number) => void;
@@ -310,11 +300,7 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
     const capturedDraft = deps.inputBox.value;
     const draftText = capturedDraft.trim();
     const rawSubmittedText = (options?.overrideText ?? draftText).trim();
-    const request = deps.beginRequest(
-      deps.body,
-      item,
-      "Preparing attached context…",
-    );
+    const request = deps.beginRequest(deps.body, item, preparingStatus());
     if (!request) {
       const preserveInputDraft = Boolean(options?.preserveInputDraft);
       const queued = rawSubmittedText
@@ -358,8 +344,11 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
     const shouldClearDraft = !options?.preserveInputDraft;
     let submittedInputRestored = false;
     let providerDispatchStarted = false;
+    // A command the panel ran itself: its text is used, not given back.
+    let commandRan = false;
     const restoreSubmittedInput = () => {
-      if (providerDispatchStarted || submittedInputRestored) return;
+      if (providerDispatchStarted || submittedInputRestored || commandRan)
+        return;
       submittedInputRestored = true;
       if (options?.preserveInputDraft) {
         options.restoreQueuedInput();
@@ -412,6 +401,21 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
       deps.closeSlashMenu();
       deps.closePaperPicker();
       deps.autoLockGlobalChat();
+      // A setting, not a turn: the composer's chips and files stay for the
+      // next message.
+      if (
+        deps.runAutoCompactCommand &&
+        isAutoCompactCommandText(rawSubmittedText)
+      ) {
+        commandRan = true;
+        await deps.runAutoCompactCommand({
+          item,
+          text: rawSubmittedText,
+          profile: panel.selectedProfile,
+          advanced: panel.advancedModelParams,
+        });
+        return;
+      }
 
       const earlyProfile = panel.selectedProfile;
       const codexNativeSkillText =
@@ -709,41 +713,6 @@ export function createSendFlowController(deps: SendFlowControllerDeps): {
         : primarySelectedText
           ? resolvedPromptText
           : rawSubmittedText || resolvedPromptText;
-
-      const paperTitle = !panel.isGlobalMode
-        ? String((item.parentItem || item).getField("title") || "").trim()
-        : "";
-      const titleSeed =
-        paperTitle ||
-        deps.normalizeConversationTitleSeed(rawSubmittedText) ||
-        deps.normalizeConversationTitleSeed(resolvedPromptText);
-      // [webchat] Webchat sessions are ephemeral and hidden from history;
-      // stamping their first message onto the local catalog row would leak
-      // webchat content into the normal history list.
-      if (titleSeed && !isWebChat) {
-        const titleGeneration = deps.getConversationWriteGeneration?.(
-          deps.getConversationKey(item),
-        );
-        const runtimeSystem = panel.runtimeSystem;
-        const touchTitle = runtimeSystem
-          ? (key: number, title: string, generation?: number) =>
-              deps.touchRuntimeConversationTitle(
-                runtimeSystem,
-                key,
-                title,
-                generation,
-              )
-          : panel.isGlobalMode
-            ? deps.touchGlobalConversationTitle
-            : deps.touchPaperConversationTitle;
-        void touchTitle(
-          deps.getConversationKey(item),
-          titleSeed,
-          titleGeneration,
-        ).catch((err) => {
-          appLogger.warn("LLM: Failed to touch conversation title", err);
-        });
-      }
 
       const selectedProfile = panel.selectedProfile;
       const shouldRetainClaudeRuntime =

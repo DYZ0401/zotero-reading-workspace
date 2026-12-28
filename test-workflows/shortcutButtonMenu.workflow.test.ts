@@ -45,7 +45,7 @@ describe("workflow: shortcut button menu offers the row actions", function () {
     if (paper) await api.cleanupFixture(paper);
   });
 
-  it("shows Edit, Delete, Add, Move and Reset, and Move works from it", async function () {
+  it("shows Edit, Delete, Add, Move and Reset, and Move starts the editing", async function () {
     const panel = await api.renderPanelForItem(paper.parentItemId);
     const doc = Zotero.getMainWindow().document;
     const win = doc.defaultView!;
@@ -78,8 +78,8 @@ describe("workflow: shortcut button menu offers the row actions", function () {
 
     item("move").click();
     await waitFor(
-      () => body.querySelector(".llm-shortcut-btn.llm-shortcut-move-mode"),
-      "move mode on the shortcut buttons",
+      () => body.querySelector("#llm-shortcuts.is-editing"),
+      "the row being edited",
     );
     assert.equal(menu.style.display, "none", "the menu closes");
   });
@@ -107,20 +107,31 @@ describe("workflow: shortcut button menu offers the row actions", function () {
       `[data-workflow-panel-id="${panel.panelId}"]`,
     )!;
     const chip = await waitFor(
-      () => body.querySelector<HTMLButtonElement>(".llm-shortcut-empty-menu"),
-      "the empty row's menu button",
+      () => body.querySelector<HTMLButtonElement>(".llm-shortcut-add"),
+      "the empty row's Add button",
     );
     assert.equal(
       body.querySelectorAll("#llm-shortcuts .llm-shortcut-btn").length,
       1,
-      "the menu button is the row's only button",
+      "it is the row's only button",
     );
-    assert.isFalse(chip.disabled, "the menu button is enabled");
-
-    chip.click();
-
+    assert.equal(chip.textContent, "+ Add shortcut");
     const menu = body.querySelector<HTMLDivElement>("#llm-shortcut-menu")!;
-    assert.equal(menu.style.display, "grid", "a click opens the row menu");
+    const view = doc.defaultView!;
+    const box = chip.getBoundingClientRect();
+    chip.dispatchEvent(
+      new view.MouseEvent("contextmenu", {
+        bubbles: true,
+        button: 2,
+        clientX: box.left + 4,
+        clientY: box.top + 4,
+      }),
+    );
+    assert.equal(
+      menu.style.display,
+      "grid",
+      "a right click opens the row menu",
+    );
     assert.equal(menu.dataset.menuKind, "panel");
     const item = (name: string) =>
       body.querySelector<HTMLButtonElement>(`#llm-shortcut-menu-${name}`)!;

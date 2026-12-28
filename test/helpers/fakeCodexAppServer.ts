@@ -39,6 +39,8 @@ export type FakeCodexAppServer = {
   setHoldTurns: (hold: boolean) => void;
   /** Finishes the turns held so far. */
   releaseTurns: () => void;
+  /** Release a deliberately late missing-thread response after Stop. */
+  releaseResumes: () => void;
   /** Finishes the turns held so far on this thread only. */
   releaseTurnsOf: (threadId: string) => void;
   /** While true, `turn/interrupt` fails, as when codex cannot take it. */
@@ -47,6 +49,17 @@ export type FakeCodexAppServer = {
   failThreadStarts: (count: number) => void;
   /** `turn/interrupt` answers after this many ms (0: at once). */
   setInterruptDelayMs: (ms: number) => void;
+  /** Requests of this method get no answer from now on, as when codex hangs on one. */
+  withhold: (method: string) => void;
+  /**
+   * A started turn streams only the first `chars` characters of its answer
+   * and then waits for `releaseTurns`; null streams whole answers again.
+   */
+  setPartialTurnChars: (chars: number | null) => void;
+  /** Streams `part` as more text of every turn held partway through. */
+  streamMore: (part: string) => void;
+  /** Ends every launched app-server child, as when the connection drops. */
+  disconnect: () => void;
 };
 
 const USER_AGENT = "codex_cli_rs/0.164.0 (Mac OS 15.0.0; arm64) workflow-test";
@@ -54,6 +67,15 @@ const USER_AGENT = "codex_cli_rs/0.164.0 (Mac OS 15.0.0; arm64) workflow-test";
 export function createFakeCodexAppServer(script: {
   /** The answers of successive turns; the last repeats. */
   answers: string[];
+  /** The default remains a missing thread. Script recoverable failures separately. */
+  resume?: (
+    | "timeout"
+    | "disconnect"
+    | "empty"
+    | "wrongThread"
+    | "heldMissing"
+    | "ok"
+  )[];
 }): FakeCodexAppServer {
   const requests: FakeCodexRequest[] = [];
   // Each live thread and the child (app-server process) that writes it.
@@ -65,8 +87,14 @@ export function createFakeCodexAppServer(script: {
   let archiveDelayMs = 0;
   let holdTurns = false;
   let failingThreadStarts = 0;
+  const resumes = [...(script.resume || [])];
+  const heldResumes: Array<() => void> = [];
   let interruptDelayMs = 0;
   let interruptFails = false;
+  const withheld = new Set<string>();
+  let partialTurnChars: number | null = null;
+  const children: FakeStdioProcess[] = [];
+  const partialTurns: Array<(part: string) => void> = [];
   const heldTurns: Array<{ threadId: string; finish: () => void }> = [];
 
   const answerFor = (index: number) =>
@@ -81,6 +109,7 @@ export function createFakeCodexAppServer(script: {
     const params = (message.params || {}) as Record<string, unknown>;
     if (id === undefined || !method) return; // a notification or a response
     requests.push({ method, params });
+    if (withheld.has(method)) return;
     const respond = (result: unknown) => child.emit({ id, result });
     const fail = (message: string) =>
       child.emit({ id, error: { code: -32600, message } });
@@ -103,6 +132,45 @@ export function createFakeCodexAppServer(script: {
         });
         return;
       }
+      case "thread/resume": {
+        const threadId = String(params.threadId || "");
+        switch (resumes.shift()) {
+          case "timeout":
+            return fail("temporary timeout");
+          case "wrongThread":
+            return fail("thread not found: some-other-thread");
+          case "heldMissing":
+            heldResumes.push(() =>
+              fail(`no rollout found for thread id ${threadId}`),
+            );
+            return;
+          case "disconnect":
+            void child.kill();
+            return;
+          case "empty":
+            return respond({});
+          case "ok":
+            writers.set(threadId, child);
+            return respond({
+              thread: { id: threadId, path: null },
+              model: params.model,
+            });
+          default:
+            return fail(`no rollout found for thread id ${threadId}`);
+        }
+      }
+      case "thread/settings/update":
+        respond({});
+        child.emit({
+          method: "thread/settings/updated",
+          params: {
+            threadId: params.threadId,
+            approvalPolicy: params.approvalPolicy,
+            approvalsReviewer: params.approvalsReviewer,
+            activePermissionProfile: { id: params.permissions },
+          },
+        });
+        return;
       case "turn/start": {
         const threadId = String(params.threadId || "");
         const turnId = `fake-turn-${++turns}`;
@@ -110,7 +178,7 @@ export function createFakeCodexAppServer(script: {
         const text = answerFor(turns - 1);
         respond({ turn: { id: turnId, status: "inProgress" } });
         // After the response, as codex does: the turn's events.
-        const finish = () => {
+        const begin = () => {
           child.emit({
             method: "turn/started",
             params: { threadId, turn: { id: turnId, status: "inProgress" } },
@@ -123,10 +191,44 @@ export function createFakeCodexAppServer(script: {
               item: { type: "agentMessage", id: itemId, text: "" },
             },
           });
+        };
+        const delta = (part: string) =>
           child.emit({
             method: "item/agentMessage/delta",
-            params: { threadId, turnId, itemId, delta: text },
+            params: { threadId, turnId, itemId, delta: part },
           });
+        if (partialTurnChars !== null) {
+          // The answer starts to stream and then stalls.
+          const shown = text.slice(0, partialTurnChars);
+          setTimeout(() => {
+            begin();
+            delta(shown);
+          }, 20);
+          partialTurns.push(delta);
+          heldTurns.push({
+            threadId,
+            finish: () => {
+              partialTurns.splice(partialTurns.indexOf(delta), 1);
+              delta(text.slice(shown.length));
+              child.emit({
+                method: "item/completed",
+                params: {
+                  threadId,
+                  turnId,
+                  item: { type: "agentMessage", id: itemId, text },
+                },
+              });
+              child.emit({
+                method: "turn/completed",
+                params: { threadId, turn: { id: turnId, status: "completed" } },
+              });
+            },
+          });
+          return;
+        }
+        const finish = () => {
+          begin();
+          delta(text);
           child.emit({
             method: "item/completed",
             params: {
@@ -199,6 +301,7 @@ export function createFakeCodexAppServer(script: {
       launches += 1;
       const child = createFakeStdioProcess();
       child.onSent((message) => reply(child, message));
+      children.push(child);
       return child;
     },
     requests: () => [...requests],
@@ -226,6 +329,9 @@ export function createFakeCodexAppServer(script: {
     releaseTurns: () => {
       for (const { finish } of heldTurns.splice(0)) finish();
     },
+    releaseResumes: () => {
+      for (const finish of heldResumes.splice(0)) finish();
+    },
     releaseTurnsOf: (threadId) => {
       for (let i = heldTurns.length - 1; i >= 0; i -= 1) {
         if (heldTurns[i].threadId !== threadId) continue;
@@ -241,6 +347,18 @@ export function createFakeCodexAppServer(script: {
     },
     setInterruptDelayMs: (ms) => {
       interruptDelayMs = ms;
+    },
+    withhold: (method) => {
+      withheld.add(method);
+    },
+    setPartialTurnChars: (chars) => {
+      partialTurnChars = chars;
+    },
+    streamMore: (part) => {
+      for (const delta of [...partialTurns]) delta(part);
+    },
+    disconnect: () => {
+      for (const child of children.splice(0)) void child.kill();
     },
   };
 }

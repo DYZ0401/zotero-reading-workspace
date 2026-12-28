@@ -6,10 +6,16 @@
  * key's kind must follow) and dropping it.
  */
 import {
+  classifyConversationKey,
   isEphemeralConversationKey,
-  allocateEphemeralGlobalConversationKey,
-  allocateEphemeralPaperConversationKey,
+  allocateEphemeralConversationKey,
 } from "../../shared/conversationKeySpace";
+import { removeAgyConversationProfile } from "../../antigravity/agyProfile";
+import {
+  deleteTemporaryConversationRecords,
+  moveTemporaryConversationRecords,
+} from "../../agent/store/temporaryConversationRecords";
+import { clearTaskProgress } from "./taskProgress/store";
 import {
   clearEphemeralBackgroundContextProvider,
   moveEphemeralBackgroundContextProvider,
@@ -22,6 +28,7 @@ import {
   isRequestPending,
   loadedConversationKeys,
   initializedConversationComposeContextKeys,
+  removedPaperContextCache,
   selectedCollectionContextCache,
   selectedFileAttachmentCache,
   selectedFilePreviewExpandedCache,
@@ -48,6 +55,7 @@ function clearComposerCaches(conversationKey: number): void {
   selectedOtherRefContextCache.delete(conversationKey);
   selectedCollectionContextCache.delete(conversationKey);
   selectedTagContextCache.delete(conversationKey);
+  removedPaperContextCache.delete(conversationKey);
   attachedConversationCache.delete(conversationKey);
   selectedPaperPreviewExpandedCache.delete(conversationKey);
   selectedPaperContextListExpandedCache.delete(conversationKey);
@@ -56,10 +64,7 @@ function clearComposerCaches(conversationKey: number): void {
   selectedImagePreviewActiveIndexCache.delete(conversationKey);
 }
 
-export {
-  allocateEphemeralGlobalConversationKey,
-  allocateEphemeralPaperConversationKey,
-};
+export { allocateEphemeralConversationKey };
 export {
   clearEphemeralBackgroundContextProvider,
   setEphemeralBackgroundContextProvider,
@@ -108,6 +113,9 @@ export function moveEphemeralConversation(
   selectedTextCache.delete(oldKey);
   clearComposerCaches(oldKey);
   clearInMemoryAgentToolResultHandles(oldKey);
+  releaseRuntimeFiles(oldKey);
+  // The changes it made keep their Undo under the new key.
+  void moveTemporaryConversationRecords(oldKey, newKey);
   // A message's write-generation stamp belongs to the old key.
   chatHistory.set(
     newKey,
@@ -133,4 +141,20 @@ export function discardEphemeralConversation(conversationKey: number): void {
   selectedTextCache.delete(conversationKey);
   clearComposerCaches(conversationKey);
   clearInMemoryAgentToolResultHandles(conversationKey);
+  releaseRuntimeFiles(conversationKey);
+  // Its change records go as a deleted chat's do; the changes stay.
+  void deleteTemporaryConversationRecords(conversationKey, {
+    clearTaskProgress,
+  });
+}
+
+/**
+ * Removes what a runtime wrote to disk for a side chat's key. Claude Code
+ * and Codex run a side chat on unsaved sessions and write nothing;
+ * Antigravity writes a config folder for each chat it serves.
+ */
+function releaseRuntimeFiles(conversationKey: number): void {
+  if (classifyConversationKey(conversationKey)?.system !== "antigravity")
+    return;
+  void removeAgyConversationProfile(conversationKey);
 }

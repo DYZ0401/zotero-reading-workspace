@@ -83,6 +83,8 @@ export async function prepareReadingFigures(
       throw new Error(
         `图片 ${id} 缺少本轮读取当前原 PDF 的来源记录，请重新提取后生成。`,
       );
+    if (!figure.storedPath || figure.unresolved)
+      throw new Error(`图片 ${figure.title || id} 缓存已缺失，请重新提取。`);
     const bytes = await readFileBytes(figure.storedPath);
     if (!bytes)
       throw new Error(`图片 ${figure.title || id} 缓存已缺失，请重新提取。`);

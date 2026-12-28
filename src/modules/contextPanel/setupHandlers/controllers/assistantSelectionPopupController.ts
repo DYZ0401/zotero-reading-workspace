@@ -1,4 +1,4 @@
-import { createElement } from "../../../../utils/domHelpers";
+import { createElement, isOnScreen } from "../../../../utils/domHelpers";
 import { t } from "../../../../utils/i18n";
 import {
   addSelectedTextContext,
@@ -12,7 +12,14 @@ import {
   setStatus,
 } from "../../textUtils";
 import { sanitizeText } from "../../../../utils/textSanitization";
-import { readSelectedAnswerWords } from "../../answerQuoteHighlight";
+import { readAnswerSelection } from "../../answerQuoteHighlight";
+import type { HighlightColor } from "../../../../shared/conversationStore/answerHighlights";
+import {
+  ZOTERO_HIGHLIGHT_COLORS,
+  ZOTERO_HIGHLIGHT_COLOR_LABELS,
+  ZOTERO_HIGHLIGHT_COLOR_NAMES,
+} from "../../../../shared/zoteroHighlightColors";
+import { applyAnswerMark, captureAnswerMark } from "../../answerMarks";
 import {
   classifySelectionPromptKey,
   selectionPromptAttachHint,
@@ -101,6 +108,34 @@ export function attachAssistantSelectionPopup(
     "llm-assistant-selection-actions",
   );
   actionRow.append(quoteButton, sideChatQuoteButton);
+  const palette = createElement(panelDoc, "div", "llm-highlight-palette");
+  palette.setAttribute("role", "group");
+  palette.setAttribute("aria-label", t("Highlight"));
+  const swatches = ZOTERO_HIGHLIGHT_COLOR_NAMES.map((color) => {
+    const name = t(ZOTERO_HIGHLIGHT_COLOR_LABELS[color]);
+    const button = createElement(panelDoc, "button", "llm-highlight-swatch", {
+      type: "button",
+      title: name,
+    });
+    button.dataset.color = color;
+    button.setAttribute("aria-label", name);
+    button.style.setProperty(
+      "--llm-mark-color",
+      ZOTERO_HIGHLIGHT_COLORS[color],
+    );
+    palette.append(button);
+    return { button, color };
+  });
+  const remove = createElement(
+    panelDoc,
+    "button",
+    "llm-shortcut-btn llm-assistant-selection-action llm-highlight-remove",
+    { type: "button", title: t("Remove highlight") },
+  );
+  remove.setAttribute("aria-label", t("Remove highlight"));
+  let pendingHighlight: ReturnType<typeof captureAnswerMark> = null;
+  actionRow.prepend(palette);
+  actionRow.append(remove);
   const promptWrap = createElement(
     panelDoc,
     "div",
@@ -143,7 +178,9 @@ export function attachAssistantSelectionPopup(
    * The selection the popup was opened for: its Markdown, and its words as
    * the chat draws them, read while it is still selected.
    */
-  type AssistantSelection = { text: string; answerWords: string };
+  type AssistantSelection = { text: string } & ReturnType<
+    typeof readAnswerSelection
+  >;
   let selectionPopupQuote: AssistantSelection | null = null;
   const readBubbleSelection = (
     bubble: HTMLElement,
@@ -151,9 +188,7 @@ export function attachAssistantSelectionPopup(
     const text = sanitizeText(
       getSelectedTextWithinBubble(panelDoc, bubble),
     ).trim();
-    return text
-      ? { text, answerWords: readSelectedAnswerWords(panelDoc, bubble) }
-      : null;
+    return text ? { text, ...readAnswerSelection(panelDoc, bubble) } : null;
   };
   let selectionDragStartBubble: HTMLElement | null = null;
   let disposeSelectionPopup: () => void = () => {};
@@ -196,6 +231,7 @@ export function attachAssistantSelectionPopup(
     promptInput.style.overflowY = "";
   };
   const hideSelectionPopup = () => {
+    pendingHighlight = null;
     // Every chat scroll calls this; a hidden, collapsed popup has nothing
     // to reset, and rewriting it is a mutation other observers react to.
     if (
@@ -286,7 +322,14 @@ export function attachAssistantSelectionPopup(
     return bubbleA as HTMLElement;
   };
 
-  const updateSelectionPopup = (bubble?: HTMLElement | null) => {
+  /**
+   * `clickPoint` is where a highlight was clicked: the popup then opens at
+   * that point of the clicked line, not at the end of the highlight.
+   */
+  const updateSelectionPopup = (
+    bubble?: HTMLElement | null,
+    clickPoint?: { x: number; y: number } | null,
+  ) => {
     if (promptExpanded) return;
     if (
       !panelWin ||
@@ -312,6 +355,22 @@ export function attachAssistantSelectionPopup(
       return;
     }
     selectionPopupQuote = selected;
+    pendingHighlight = getChatPanelExtensions(body)?.readOnly
+      ? null
+      : captureAnswerMark(panelRoot, targetBubble, selected);
+    palette.style.display = pendingHighlight ? "" : "none";
+    actionRow.classList.toggle("has-palette", Boolean(pendingHighlight));
+    // Beside the colour row the buttons share one short line.
+    sideChatQuoteButton.textContent = pendingHighlight
+      ? t("Side chat")
+      : "❞ " + t("Quote in side chat");
+    remove.style.display = pendingHighlight?.existing ? "" : "none";
+    for (const { button, color } of swatches) {
+      button.setAttribute(
+        "aria-pressed",
+        String(pendingHighlight?.existing?.color === color),
+      );
+    }
     // Before the popup is measured, so its width counts the second button.
     syncSideChatQuoteButton();
     const selection = panelWin.getSelection?.();
@@ -346,13 +405,31 @@ export function attachAssistantSelectionPopup(
     } catch (_err) {
       void _err;
     }
-    const positionRect = focusRect || anchorRect || rect;
+    let positionRect = focusRect || anchorRect || rect;
     if ((!rect.width || !rect.height) && anchorRect) {
       rect = anchorRect;
     }
+    const clickedLine =
+      clickPoint &&
+      Array.from(rects || []).find(
+        (line) =>
+          line.width > 0 &&
+          clickPoint.y >= line.top &&
+          clickPoint.y <= line.bottom &&
+          clickPoint.x >= line.left &&
+          clickPoint.x <= line.right,
+      );
     if (!rect.width && !rect.height) {
       hideSelectionPopup();
       return;
+    }
+    if (clickPoint && clickedLine) {
+      positionRect = new panelWin.DOMRect(
+        clickPoint.x,
+        clickedLine.top,
+        0,
+        clickedLine.height,
+      );
     }
     const panelRect = panelRoot.getBoundingClientRect();
     const chatRect = chatBox.getBoundingClientRect();
@@ -365,11 +442,31 @@ export function attachAssistantSelectionPopup(
     const focusX = positionRect.right - panelRect.left;
     const focusTop = positionRect.top - panelRect.top;
     const focusBottom = positionRect.bottom - panelRect.top;
-    let left = focusX + 8;
-    let top = focusTop - popupRect.height - 10;
-    if (top < hostTop + margin) top = rect.bottom - panelRect.top + 10;
-    if (top < hostTop + margin) top = focusBottom + 10;
-    if (left > hostRight - popupRect.width - margin) {
+    let left = pendingHighlight
+      ? positionRect.left - panelRect.left - popupRect.width / 2
+      : focusX + 8;
+    // The popup stays clear of the whole passage: above or below it,
+    // whichever edge is nearer the click or the end of the selection. Only a
+    // passage with no room on either side has the popup over it, beside the
+    // line it was opened from.
+    const gap = 10;
+    const fits = (candidate: number) =>
+      candidate >= hostTop + margin &&
+      candidate + popupRect.height <= hostBottom - margin;
+    const abovePassage = rect.top - panelRect.top - popupRect.height - gap;
+    const belowPassage = rect.bottom - panelRect.top + gap;
+    const nearerTop =
+      positionRect.top - rect.top <= rect.bottom - positionRect.bottom;
+    const top =
+      (nearerTop ? [abovePassage, belowPassage] : [belowPassage, abovePassage])
+        .concat([focusTop - popupRect.height - gap, focusBottom + gap])
+        .find(fits) ??
+      clampNumber(
+        focusBottom + gap,
+        hostTop + margin,
+        hostBottom - popupRect.height - margin,
+      );
+    if (!pendingHighlight && left > hostRight - popupRect.width - margin) {
       left = focusX - popupRect.width - 8;
     }
     left = clampNumber(
@@ -377,13 +474,21 @@ export function attachAssistantSelectionPopup(
       hostLeft + margin,
       hostRight - popupRect.width - margin,
     );
-    top = clampNumber(
-      top,
-      hostTop + margin,
-      hostBottom - popupRect.height - margin,
-    );
     selectionPopup.style.left = `${Math.round(left)}px`;
     selectionPopup.style.top = `${Math.round(top)}px`;
+    // The card's arrow points at the selection, as the reader pop-up's does:
+    // down when the card sits above the text, and never past a corner.
+    const above = top + popupRect.height <= focusTop;
+    actionRow.dataset.arrow = above ? "down" : "up";
+    const arrowX = clampNumber(
+      positionRect.left - panelRect.left - left,
+      16,
+      popupRect.width - 16,
+    );
+    actionRow.style.setProperty(
+      "--llm-popup-arrow-x",
+      `${Math.round(arrowX)}px`,
+    );
     showSelectionPopup();
   };
 
@@ -550,6 +655,29 @@ export function attachAssistantSelectionPopup(
   promptInput.addEventListener("keypress", stopPromptKeyPropagation);
   promptInput.addEventListener("input", onPromptInput);
 
+  /**
+   * A click on a highlight, with nothing selected, selects the whole
+   * highlight: the popup then opens on it as it does for a selection inside
+   * one, with its colour ticked and Remove shown.
+   */
+  const selectClickedHighlight = (bubble: HTMLElement, mark: HTMLElement) => {
+    const selection = panelWin?.getSelection?.();
+    const id = mark.dataset.llmMark;
+    if (!selection || !selection.isCollapsed || !id) return false;
+    const pieces = Array.from(
+      bubble.querySelectorAll(".llm-answer-mark[data-llm-mark]"),
+    ).filter((piece) => (piece as HTMLElement).dataset.llmMark === id);
+    const first = pieces[0];
+    const last = pieces[pieces.length - 1];
+    if (!first || !last) return false;
+    const range = panelDoc.createRange();
+    range.setStartBefore(first);
+    range.setEndAfter(last);
+    selection.removeAllRanges();
+    selection.addRange(range);
+    return true;
+  };
+
   const onPanelMouseUp = (e: Event) => {
     if (!panelWin) return;
     if (!panelRoot.isConnected) {
@@ -579,7 +707,30 @@ export function attachAssistantSelectionPopup(
     ) as HTMLElement | null;
     const fallbackBubble = bubble || selectionDragStartBubble;
     selectionDragStartBubble = null;
-    panelWin.setTimeout(() => updateSelectionPopup(fallbackBubble), 0);
+    // A link, chip or button inside a highlight keeps its own click.
+    const clickedMark = target?.closest("a, button, [role='button']")
+      ? null
+      : target?.closest<HTMLElement>(".llm-answer-mark[data-llm-mark]");
+    const point = { x: me.clientX, y: me.clientY };
+    panelWin.setTimeout(() => {
+      const clicked =
+        bubble && clickedMark && selectClickedHighlight(bubble, clickedMark);
+      updateSelectionPopup(fallbackBubble, clicked ? point : null);
+    }, 0);
+  };
+  // Escape closes the open popup and nothing else: the selection stays, and
+  // the key does not reach the panel's own Escape handlers. The question
+  // box handles its own keys while the keyboard is in it.
+  const onDocKeyDown = (e: Event) => {
+    if ((e as KeyboardEvent).key !== "Escape") return;
+    if (e.target === promptInput) return;
+    if (!selectionPopup.classList.contains("is-visible")) return;
+    if (!isOnScreen(selectionPopup)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    // The keyup of this key must not reopen it over the kept selection.
+    ignoreNextKeyUp = true;
+    hideSelectionPopup();
   };
   const onDocKeyUp = () => {
     if (!panelRoot.isConnected) {
@@ -654,8 +805,32 @@ export function attachAssistantSelectionPopup(
   };
   bindSelectionPopupAction(quoteButton, quoteSelectedAssistantText);
   bindSelectionPopupAction(sideChatQuoteButton, quoteSelectedTextInSideChat);
+  const saveHighlight = (color?: HighlightColor) => {
+    const choice = pendingHighlight;
+    hideSelectionPopup();
+    if (!choice || getChatPanelExtensions(body)?.readOnly) return;
+    void applyAnswerMark(panelRoot, choice, color).then(
+      () => {
+        if (status && Number(panelRoot.dataset.itemId) === choice.scope.key)
+          setStatus(
+            status,
+            t(color ? "Highlight saved" : "Highlight removed"),
+            "ready",
+          );
+      },
+      () => {
+        if (status && Number(panelRoot.dataset.itemId) === choice.scope.key)
+          setStatus(status, t("Unable to save highlight"), "error");
+      },
+    );
+  };
+  for (const { button, color } of swatches) {
+    bindSelectionPopupAction(button, () => saveHighlight(color));
+  }
+  bindSelectionPopupAction(remove, () => saveHighlight());
 
   panelDoc.addEventListener("mouseup", onPanelMouseUp, true);
+  panelDoc.addEventListener("keydown", onDocKeyDown, true);
   panelDoc.addEventListener("keyup", onDocKeyUp, true);
   panelRoot.addEventListener("pointerdown", onPanelPointerDown, true);
   chatBox?.addEventListener("scroll", onChatScrollHide, { passive: true });
@@ -664,6 +839,7 @@ export function attachAssistantSelectionPopup(
 
   disposeSelectionPopup = () => {
     panelDoc.removeEventListener("mouseup", onPanelMouseUp, true);
+    panelDoc.removeEventListener("keydown", onDocKeyDown, true);
     panelDoc.removeEventListener("keyup", onDocKeyUp, true);
     panelRoot.removeEventListener("pointerdown", onPanelPointerDown, true);
     chatBox?.removeEventListener("scroll", onChatScrollHide);

@@ -1,3 +1,6 @@
+import { setupModelPickerTrigger } from "./setupHandlers/controllers/modelPickerCard";
+import { createTaskProgressToggleButton } from "./taskProgress/toggleButton";
+import { syncSegmentedChatModeTabs } from "./segmentedChatModeTabs";
 import { createElement } from "../../utils/domHelpers";
 import { t } from "../../utils/i18n";
 import {
@@ -28,6 +31,7 @@ import {
 import { createSidebarModeSwitch } from "./sidebarModeSwitch";
 import { resolveSelectionSurfaceForBody } from "./panelHostOwnership";
 import { buildContextUsagePresentation } from "./textUtils";
+import { createShortcutEdge, createShortcutRow } from "./shortcutRow";
 import { createChatLatestButton } from "./chatLatestButton";
 import {
   SIDE_CHAT_SLASH_ITEM_ID,
@@ -36,8 +40,7 @@ import {
   SIDE_QUESTION_SLASH_ITEM_ID,
 } from "./sideChatSlashItem";
 import { MORE_BUTTON_GLYPH } from "./selectionPrompt/textSizeMenu";
-import { createTaskProgressToggleButton } from "./taskProgress/toggleButton";
-import { createTaskProgressCurtain } from "./taskProgress/view";
+import { createTaskProgressStrip } from "./taskProgress/strip";
 
 function createActionDropdown(doc: Document, spec: ActionDropdownSpec) {
   const slot = createElement(
@@ -228,40 +231,30 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     { id: "llm-chat-mode-tabs" },
   );
   chatModeTabs.dataset.mode = chatModeToggle.activeTab;
-  const createChatModeTab = (
-    tab: SidebarChatModeTab,
-    id: string,
-    label: string,
-  ): HTMLButtonElement => {
+  chatModeTabs.setAttribute("role", "group");
+  chatModeTabs.setAttribute("aria-label", t("Chat mode"));
+  const createChatModeTab = (tab: SidebarChatModeTab): HTMLButtonElement => {
     const button = createElement(
       doc,
       "button",
       "llm-standalone-tab llm-header-mode-tab",
-      { id, type: "button", title: label },
+      {
+        id: `llm-${tab}-chat-tab`,
+        type: "button",
+      },
     );
     button.dataset.tab = tab;
-    const labelEl = createElement(doc, "span", "llm-header-mode-tab-label", {
-      textContent: label,
-    });
-    button.appendChild(labelEl);
-    const active = chatModeToggle.activeTab === tab;
-    button.classList.toggle("active", active);
-    button.setAttribute("aria-pressed", active ? "true" : "false");
     button.disabled = chatModeToggle.disabled;
-    if (chatModeToggle.disabled) button.setAttribute("aria-disabled", "true");
     return button;
   };
-  chatModeTabs.append(
-    createChatModeTab(
-      "paper",
-      "llm-paper-chat-tab",
-      t(chatModeToggle.paperTabLabel),
-    ),
-    createChatModeTab(
-      "library",
-      "llm-library-chat-tab",
-      t(chatModeToggle.libraryTabLabel),
-    ),
+  const paper = createChatModeTab("paper");
+  const library = createChatModeTab("library");
+  chatModeTabs.append(paper, library);
+  syncSegmentedChatModeTabs(
+    paper,
+    library,
+    chatModeToggle.activeTab === "paper",
+    false,
   );
 
   // Row 1 (Independent): the mode toggle, centered. It is laid out whenever
@@ -280,13 +273,6 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   headerNavRow.appendChild(headerInfo);
 
   const headerActions = createElement(doc, "div", "llm-header-actions");
-  // Shows or hides the Task progress row; setupHandlers binds it, except in
-  // the standalone window, which hides this header and has its own button.
-  const taskProgressBtn = createTaskProgressToggleButton(
-    doc,
-    "llm-btn-icon llm-task-progress-btn",
-  );
-  taskProgressBtn.id = "llm-task-progress-toggle";
   const popoutBtn = createElement(
     doc,
     "button",
@@ -343,6 +329,14 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   moreBtn.setAttribute("aria-label", t("More actions"));
   moreBtn.setAttribute("aria-haspopup", "menu");
   moreBtn.setAttribute("aria-expanded", "false");
+  // Hides the Task progress chip and block, or brings them back; setupHandlers
+  // binds it, except in the standalone window, which hides this header and
+  // has its own button.
+  const taskProgressBtn = createTaskProgressToggleButton(
+    doc,
+    "llm-btn-icon llm-task-progress-btn",
+  );
+  taskProgressBtn.id = "llm-task-progress-toggle";
   headerActions.append(
     taskProgressBtn,
     popoutBtn,
@@ -417,21 +411,13 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   const chatBox = createElement(doc, "div", "llm-messages", {
     id: "llm-chat-box",
   });
-  // The Task progress card sits at the top of the shell: its header row, and
-  // the drawer that unrolls inside the same card. It lowers from under the
-  // header in its curtain once it has something to show, and rises back.
-  chatShell.append(
-    createTaskProgressCurtain(doc),
-    chatBox,
-    createChatLatestButton(doc),
-  );
+  chatShell.append(chatBox, createChatLatestButton(doc));
   container.appendChild(chatShell);
 
   // Shortcuts row
-  const shortcutsRow = createElement(doc, "div", "llm-shortcuts", {
-    id: "llm-shortcuts",
-  });
-  container.appendChild(shortcutsRow);
+  container.appendChild(
+    createShortcutRow(doc, isGlobalMode ? "library" : "paper"),
+  );
 
   // Shortcut context menu
   const shortcutMenu = createElement(doc, "div", "llm-shortcut-menu", {
@@ -626,12 +612,12 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
     t("Show task progress"),
     "task-progress",
   );
+  headerMoreTaskItem.style.display = "none";
   const headerMorePopoutItem = createHeaderMoreItem(
     "llm-header-more-popout",
     t("Open in Window"),
     "popout",
   );
-  headerMoreTaskItem.style.display = "none";
   headerMorePopoutItem.style.display = "none";
   headerMoreMenu.append(
     headerMoreTaskItem,
@@ -734,8 +720,8 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   slashSideChatBtn.disabled = true;
   slashSideChatBtn.setAttribute("aria-disabled", "true");
   slashSideChatBtn.style.display = "none";
-  // "/btw" asks the next message in a new side chat; shown with "Add side
-  // chat" (syncSideChatSlashItem).
+  // "/btw" opens a new side chat to ask in; shown with "Add side chat"
+  // (syncSideChatSlashItem).
   const slashSideQuestionBtn = makeSlashItem(
     SIDE_QUESTION_SLASH_ITEM_ID,
     SIDE_QUESTION_COMMAND,
@@ -774,6 +760,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
 
   // Input section
   const inputSection = createElement(doc, "div", "llm-input-section");
+  inputSection.appendChild(createShortcutEdge(doc));
   const contextPreviews = createElement(doc, "div", "llm-context-previews", {
     id: "llm-context-previews",
   });
@@ -1106,29 +1093,23 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   const uploadSlot = createElement(doc, "div", "llm-action-slot");
   uploadSlot.append(uploadBtn, uploadInput);
 
-  const { slot: modelDropdown } = createActionDropdown(doc, {
-    slotId: "llm-model-dropdown",
-    slotClassName: "llm-model-dropdown",
-    buttonId: "llm-model-toggle",
-    buttonClassName:
-      "llm-shortcut-btn llm-action-btn llm-action-btn-secondary llm-model-btn",
-    buttonText: "Model: ...",
-    menuId: "llm-model-menu",
-    menuClassName: "llm-model-menu",
-    disabled: !hasItem,
-  });
-
-  const { slot: reasoningDropdown } = createActionDropdown(doc, {
-    slotId: "llm-reasoning-dropdown",
-    slotClassName: "llm-reasoning-dropdown",
-    buttonId: "llm-reasoning-toggle",
-    buttonClassName:
-      "llm-shortcut-btn llm-action-btn llm-action-btn-secondary llm-reasoning-btn",
-    buttonText: t("Reasoning"),
-    menuId: "llm-reasoning-menu",
-    menuClassName: "llm-reasoning-menu",
-    disabled: !hasItem,
-  });
+  // One button for the model and its effort; it opens the model picker
+  // card (setupHandlers/controllers/modelPickerCard.ts).
+  const { slot: modelDropdown, button: modelButton } = createActionDropdown(
+    doc,
+    {
+      slotId: "llm-model-dropdown",
+      slotClassName: "llm-model-dropdown",
+      buttonId: "llm-model-toggle",
+      buttonClassName:
+        "llm-shortcut-btn llm-action-btn llm-action-btn-secondary llm-model-btn",
+      buttonText: "",
+      menuId: "llm-model-menu",
+      menuClassName: "llm-model-menu",
+      disabled: !hasItem,
+    },
+  );
+  setupModelPickerTrigger(modelButton);
 
   const sendBtn = createElement(
     doc,
@@ -1186,6 +1167,13 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
         ? t("No active paper context. Type / to add papers.")
         : t("Ready")
       : t("Select an item or open a PDF"),
+  });
+  // A line cut short while an answer runs shows in full on hover.
+  statusLine.addEventListener("mouseenter", () => {
+    statusLine.title =
+      statusLine.scrollWidth > statusLine.clientWidth
+        ? statusLine.textContent || ""
+        : "";
   });
   const footerControls = createElement(doc, "div", "llm-footer-controls");
   const permissionControl = createElement(
@@ -1247,13 +1235,7 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   footerControls.append(providerQuota);
   statusBar.append(statusLine, footerControls);
 
-  actionsLeft.append(
-    uploadSlot,
-    selectTextSlot,
-    screenshotSlot,
-    modelDropdown,
-    reasoningDropdown,
-  );
+  actionsLeft.append(uploadSlot, selectTextSlot, screenshotSlot, modelDropdown);
   // Hide PDF-reader-specific buttons in standalone library chat
   if (isStandaloneBody && isGlobalMode) {
     selectTextSlot.style.display = "none";
@@ -1262,6 +1244,8 @@ function buildUI(body: Element, item?: Zotero.Item | null) {
   actionsRight.append(textSizeSlot, sendSlot);
   actionsRow.append(actionsLeft, actionsRight);
   composeArea.appendChild(actionsRow);
+  // The to-do list and the paper map, right above the chat box.
+  container.appendChild(createTaskProgressStrip(doc));
   container.appendChild(inputSection);
   container.appendChild(statusBar);
   body.appendChild(container);

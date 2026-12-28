@@ -2,6 +2,7 @@ import {
   zoteroChangeDispatcher,
   type ZoteroChangeEvent,
 } from "./zoteroChangeDispatcher";
+import { readLibraryItems } from "../utils/zoteroLibraryItems";
 import { SnapshotDraft } from "./libraryIndex/snapshotDraft";
 import { reconcileItems } from "./libraryIndex/itemReconciler";
 import { reconcileCollections } from "./libraryIndex/collectionReconciler";
@@ -147,18 +148,6 @@ export class LibraryIndexService {
     private readonly yieldEvery = 250,
     private readonly reconciliationDelayMs = 100,
   ) {}
-
-  getMetrics(): LibraryIndexMetrics {
-    return Object.freeze({ ...this.metrics });
-  }
-
-  resetMetricsForTests(): void {
-    for (const key of Object.keys(this.metrics) as Array<
-      keyof MutableMetrics
-    >) {
-      this.metrics[key] = 0;
-    }
-  }
 
   peekSnapshot(libraryID: number): LibraryIndexSnapshot | undefined {
     return this.states.get(Math.floor(libraryID))?.snapshot;
@@ -538,27 +527,16 @@ export class LibraryIndexService {
     }
   }
 
-  clearForTests(): void {
-    for (const state of this.states.values()) {
-      if (state.rebuildTimer) clearTimeout(state.rebuildTimer);
-      if (state.pendingChanges) this.completeChanges(state.pendingChanges);
-    }
-    this.states.clear();
-    this.resetMetricsForTests();
-  }
-
   private async buildSnapshot(
     libraryID: number,
     epoch: number,
   ): Promise<LibraryIndexSnapshot> {
     this.metrics.fullBuilds += 1;
     this.metrics.itemsGetAllCalls += 1;
-    const rawItems: Zotero.Item[] = await Zotero.Items.getAll(
-      libraryID,
-      true,
-      true,
-      false,
-    );
+    const rawItems = await readLibraryItems(libraryID, {
+      topLevelOnly: true,
+      includeDeleted: true,
+    });
     const itemById = new Map<number, LibraryIndexItem>();
     const topLevelItemOrder: number[] = [];
     const attachmentById = new Map<number, LibraryIndexAttachment>();
@@ -929,15 +907,6 @@ export class LibraryIndexService {
         }
       }
     }
-  }
-
-  orderedItemIds(
-    snapshot: LibraryIndexSnapshot,
-    candidates?: ReadonlySet<number>,
-  ): number[] {
-    return candidates
-      ? snapshot.topLevelItemOrder.filter((id) => candidates.has(id))
-      : [...snapshot.topLevelItemOrder];
   }
 
   tagItemIds(

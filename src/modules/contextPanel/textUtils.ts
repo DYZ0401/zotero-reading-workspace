@@ -1,8 +1,4 @@
 import { appLogger } from "../../core/logging";
-import {
-  SELECTED_TEXT_MAX_LENGTH,
-  SIDECHAT_SELECTED_TEXT_MAX_LENGTH,
-} from "./constants";
 import { synthesizeSelectedTextContexts } from "../../services/context/normalizers";
 import type {
   PaperContextRef,
@@ -35,6 +31,7 @@ import {
 } from "../../shared/attachedFilesPromptText";
 import {
   selectionFragmentToMarkdown,
+  snapRangeToFigures,
   stripSelectionChrome,
 } from "./selectionMarkdown";
 
@@ -95,20 +92,15 @@ export function normalizeSelectedText(
 ): string {
   const sanitized = sanitizeText(text);
   // Editing needs the selected characters, including paragraph boundaries;
-  // a side-chat or Inline Ask transcript keeps its Q:/A: lines.
+  // a side-chat or Inline Ask transcript keeps its Q:/A: lines, and a quote
+  // from an answer is Markdown, whose line breaks and indentation matter.
   const isTranscript = source === "sidechat" || source === "inlineask";
-  const keepsLineBreaks = source === "note-edit" || isTranscript;
+  const keepsLineBreaks =
+    source === "note-edit" || source === "model" || isTranscript;
   const normalized = keepsLineBreaks
     ? sanitized.replace(/\r\n?/g, "\n")
     : sanitized.replace(/\s+/g, " ");
-  return normalized
-    .trim()
-    .slice(
-      0,
-      isTranscript
-        ? SIDECHAT_SELECTED_TEXT_MAX_LENGTH
-        : SELECTED_TEXT_MAX_LENGTH,
-    );
+  return normalized.trim();
 }
 
 export function isLikelyCorruptedSelectedText(text: string): boolean {
@@ -404,7 +396,7 @@ export function getAttachmentTypeLabel(entry: {
 export function setStatus(
   statusEl: HTMLElement,
   text: string,
-  variant: "ready" | "sending" | "error" | "warning",
+  variant: "ready" | "sending" | "attention" | "error" | "warning",
 ) {
   const idle = variant === "ready" && (text === "Ready" || text === t("Ready"));
   if (idle) {
@@ -673,7 +665,7 @@ function cloneRangeForMarkdown(
  * selection into several ranges around nodes that cannot be selected (such as
  * a code block's hover bar), so every range is read. Neighbouring ranges with
  * only chrome between them become one segment; other gaps become a blank line.
- * KaTeX-rendered math returns as its LaTeX source.
+ * KaTeX-rendered math returns as its LaTeX source, and a drawing as its code.
  */
 export function getSelectedTextWithinBubble(
   doc: Document,
@@ -743,11 +735,16 @@ export function getSelectedTextWithinBubble(
     }
 
     const parts = segments
-      .map((range) =>
-        selectionFragmentToMarkdown(
-          cloneRangeForMarkdown(doc, container, range),
-        ),
-      )
+      .flatMap((range) => {
+        const { before, after } = snapRangeToFigures(range);
+        return [
+          before,
+          selectionFragmentToMarkdown(
+            cloneRangeForMarkdown(doc, container, range),
+          ),
+          after,
+        ];
+      })
       .filter(Boolean);
     return sanitizeText(parts.join("\n\n").replace(/\n{3,}/g, "\n\n")).trim();
   } catch (err) {

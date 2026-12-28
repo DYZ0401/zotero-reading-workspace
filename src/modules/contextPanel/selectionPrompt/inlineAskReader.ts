@@ -17,20 +17,29 @@
  * (inlineAskContinue.ts).
  */
 import { getAgentApi, initAgentSubsystem } from "../../../agent";
-import { ZOTERO_HIGHLIGHT_COLORS } from "../../../agent/services/pdfAnnotationGeometry";
+import {
+  ZOTERO_HIGHLIGHT_COLORS,
+  ZOTERO_HIGHLIGHT_COLOR_LABELS,
+  ZOTERO_HIGHLIGHT_COLOR_NAMES,
+} from "../../../shared/zoteroHighlightColors";
 import type { ReasoningConfig } from "../../../shared/llm";
 import { buildCodexReasoningConfig } from "../../../codex/catalogSelection";
 import {
   getCodexDirectCatalogModel,
   getCodexDirectCatalogSnapshot,
   getCodexDirectReasoningChoices,
-  loadCodexDirectCatalog,
   reconcileCodexDirectReasoningChoice,
 } from "../../../codexAuth/modelCatalog";
 import { getCachedPageTextForAttachment } from "../../../services/pdf/livePdfSelectionLocator";
 import { getAbortController } from "../../../utils/apiHelpers";
+import { getModelCatalogRevision } from "../../../modelCapabilities";
 import { t } from "../../../utils/i18n";
-import { getModelProviderGroups } from "../../../utils/modelProviders";
+import {
+  getModelEntryById,
+  getModelProviderGroups,
+  noteRecentModelEntry,
+  refreshConfiguredProviderModelCatalogs,
+} from "../../../utils/modelProviders";
 import {
   detectReasoningProvider,
   getReasoningOptions,
@@ -43,13 +52,14 @@ import {
   setNumberPref,
   setStringPref,
 } from "../prefHelpers";
+import { effortGaugeLevel } from "../effortGauge";
 import { resolveSelectedTextAnchors } from "../selectedTextAnchors";
 import {
   getSelectedModelEntryForSurface,
   surfaceChoices,
 } from "../surfaceChoices";
 import {
-  buildInlineAskModelMenu,
+  isInlineAskApiEntry,
   inlineAskModelMenuNote,
   pickInlineAskEffort,
   resolveInlineAskModelTarget,
@@ -78,15 +88,20 @@ import {
   buildInlineAskContext,
   createInlineAskTurnRunner,
   INLINE_ASK_CONTEXT_TIMEOUT_MS,
+  INLINE_ASK_PAGE_TEXT_MAX_CHARS,
+  INLINE_ASK_SCREENSHOT_SYSTEM_MESSAGE,
   resolveInlineAskSurroundingText,
 } from "./inlineAskRequest";
 import {
   checkInlineAskSave,
+  readInlineAskScreenshotDraft,
   readInlineAskSelectionDraft,
   type InlineAskPopupSnapshot,
   type InlineAskSaveBlock,
 } from "./inlineAskSnapshot";
 import type { ReaderOverlayAnchor } from "./readerOverlayShared";
+import { sendKeyLabels } from "../../keyboardShortcuts";
+import type { ReaderRegionOnPage } from "../../../services/pdf/readerRegionLocator";
 
 /** The reader sidebar panels are the "embedded" selection surface. */
 const READER_SURFACE = "embedded" as const;
@@ -124,9 +139,7 @@ export type InlineAskModelChoice = {
 
 function isCodexDirectConfigured(): boolean {
   return getModelProviderGroups().some(
-    (group) =>
-      group.authMode === "codex_auth" &&
-      group.models.some((row) => row.model.trim()),
+    (group) => group.authMode === "codex_auth",
   );
 }
 
@@ -135,6 +148,7 @@ function readRuleInput(): InlineAskModelRuleInput {
     conversationSystem: surfaceChoices.conversationSystem.get(READER_SURFACE),
     sidebarEntry: getSelectedModelEntryForSurface(READER_SURFACE),
     entries: getAvailableModelEntries(),
+    lookupEntry: getModelEntryById,
     codexDirect: {
       configured: isCodexDirectConfigured(),
       runtimeModel: surfaceChoices.codexRuntimeModel.get(READER_SURFACE),
@@ -236,6 +250,10 @@ export function resolveInlineAskModelChoice(
     getStringPref(INLINE_ASK_REASONING_PREF),
     ruleEffort(target, reasoningItemId),
   );
+  const effortLabel =
+    levels.length === 1 && levels[0].value === "auto"
+      ? undefined
+      : levels.find((level) => level.value === effort)?.label || effort;
   return {
     target,
     reasoning: reasoningFor(target, effort),
@@ -243,8 +261,16 @@ export function resolveInlineAskModelChoice(
     levels,
     line: {
       label: target.displayLabel,
-      effort: levels.find((level) => level.value === effort)?.label || effort,
-      title: `${target.providerLabel} · ${target.model}`,
+      effort: effortLabel,
+      effortLevel: effortGaugeLevel(effort, levels),
+      title: [
+        target.providerLabel,
+        target.displayLabel,
+        target.model !== target.displayLabel ? target.model : "",
+        effortLabel,
+      ]
+        .filter(Boolean)
+        .join(" · "),
     },
   };
 }
@@ -282,42 +308,41 @@ export function createInlineAskModelPicker(
     line: () => state.choice?.line ?? null,
     modelMenu: () => {
       const rule = readRuleInput();
+      const entries = rule.entries.filter(isInlineAskApiEntry);
       return {
         note: inlineAskModelNoteText(inlineAskModelMenuNote(rule)),
-        groups: buildInlineAskModelMenu(
-          rule.entries,
-          state.choice?.target.entryId,
+        entries,
+        selected: entries.find(
+          (entry) => entry.entryId === state.choice?.target.entryId,
         ),
       };
     },
     pickModel: (entryId) => {
       setStringPref(INLINE_ASK_MODEL_ENTRY_PREF, entryId);
+      noteRecentModelEntry(entryId, state.choice?.target.entryId);
       refresh();
     },
-    effortMenu: () => ({
-      title: t("Reasoning"),
-      levels: (state.choice?.levels || []).map((level) => ({
+    effortLevels: () =>
+      (state.choice?.levels || []).map((level) => ({
         ...level,
         selected: level.value === state.choice?.effort,
       })),
-    }),
     pickEffort: (value) => {
       setStringPref(INLINE_ASK_REASONING_PREF, value);
       refresh();
     },
-    // Until the Codex Direct catalog loads, a Codex Direct model offers
-    // Auto only; the sidebar loads it when its own menu opens, and so does
-    // the card. A load already running is shared.
+    // The sidebar loads the providers' model lists when its own menu opens,
+    // and so does the card. A load already running is shared. Until the Codex
+    // Direct catalog loads, a Codex Direct model offers Auto only.
     prepareMenu: (onChange) => {
-      if (!isCodexDirectConfigured()) return;
-      if (getCodexDirectCatalogSnapshot().status === "ready") return;
-      void loadCodexDirectCatalog().then(
-        () => {
-          refresh();
-          onChange();
-        },
-        () => undefined,
-      );
+      const redraw = () => {
+        refresh();
+        onChange();
+      };
+      const revision = getModelCatalogRevision();
+      void refreshConfiguredProviderModelCatalogs().then(() => {
+        if (getModelCatalogRevision() !== revision) redraw();
+      });
     },
   };
 }
@@ -353,22 +378,10 @@ async function resolveAnchorText(
     .join("\n\n");
 }
 
-/** Zotero's highlight colors, yellow first (the default). */
-const HIGHLIGHT_COLOR_LABELS: Record<
-  keyof typeof ZOTERO_HIGHLIGHT_COLORS,
-  string
-> = {
-  yellow: "Yellow",
-  red: "Red",
-  green: "Green",
-  blue: "Blue",
-  purple: "Purple",
-  magenta: "Magenta",
-  orange: "Orange",
-  gray: "Gray",
-};
-
-function saveBlockReason(block: InlineAskSaveBlock): string {
+function saveBlockReason(
+  block: InlineAskSaveBlock,
+  isScreenshot = false,
+): string {
   switch (block) {
     case "not_pdf":
       return t("Save as annotation works in PDF readers only.");
@@ -377,9 +390,13 @@ function saveBlockReason(block: InlineAskSaveBlock): string {
     case "read_only":
       return t("This library is read-only.");
     case "cross_page":
-      return t(
-        "This selection continues on the next page. Highlight it from Zotero's popup instead.",
-      );
+      return isScreenshot
+        ? t(
+            "This screenshot is not on a single page, so it cannot be saved as an annotation.",
+          )
+        : t(
+            "This selection continues on the next page. Highlight it from Zotero's popup instead.",
+          );
     case "no_position":
       return t("Zotero gave no position for this selection. Select it again.");
     case "no_conversation":
@@ -429,10 +446,25 @@ export function readInlineAskSourceLabel(attachmentId: number): string {
   }
 }
 
+/** What Save writes: the popup's text selection, or a screenshot's box. */
+function readSaveDraft(
+  snapshot: InlineAskPopupSnapshot,
+  screenshot: InlineAskScreenshot | undefined,
+) {
+  return screenshot
+    ? readInlineAskScreenshotDraft(screenshot.region)
+    : readInlineAskSelectionDraft(
+        snapshot.annotation,
+        snapshot.selectedText,
+        snapshot.pageLabel,
+      );
+}
+
 /** What Save needs from Zotero now, read on each check. */
 function readSaveFacts(
   snapshot: InlineAskPopupSnapshot,
   resolveConversationKey: () => number | null,
+  screenshot: InlineAskScreenshot | undefined,
 ) {
   const item = Zotero.Items.get(snapshot.readerItemId) as
     | ReaderAttachment
@@ -457,11 +489,7 @@ function readSaveFacts(
   } catch {
     editable = false;
   }
-  const draft = readInlineAskSelectionDraft(
-    snapshot.annotation,
-    snapshot.selectedText,
-    snapshot.pageLabel,
-  );
+  const draft = readSaveDraft(snapshot, screenshot);
   const conversationKey = resolveConversationKey();
   const block = checkInlineAskSave({
     isPdf,
@@ -476,22 +504,16 @@ function readSaveFacts(
 function buildInlineAskSaveSetup(
   snapshot: InlineAskPopupSnapshot,
   resolveConversationKey: () => number | null,
+  screenshot?: InlineAskScreenshot,
 ): InlineAskSaveSetup {
-  const draft = readInlineAskSelectionDraft(
-    snapshot.annotation,
-    snapshot.selectedText,
-    snapshot.pageLabel,
-  );
+  const isScreenshot = Boolean(screenshot);
+  const draft = readSaveDraft(snapshot, screenshot);
   const pageLabel =
     (draft.ok && draft.selection.pageLabel) || snapshot.pageLabel;
   return {
-    colors: (
-      Object.keys(ZOTERO_HIGHLIGHT_COLORS) as Array<
-        keyof typeof ZOTERO_HIGHLIGHT_COLORS
-      >
-    ).map((name) => ({
+    colors: ZOTERO_HIGHLIGHT_COLOR_NAMES.map((name) => ({
       hex: ZOTERO_HIGHLIGHT_COLORS[name],
-      label: t(HIGHLIGHT_COLOR_LABELS[name]),
+      label: t(ZOTERO_HIGHLIGHT_COLOR_LABELS[name]),
     })),
     pageText: pageLabel ? t("Page {label}").replace("{label}", pageLabel) : "",
     labels: {
@@ -502,15 +524,19 @@ function buildInlineAskSaveSetup(
       addComment: t("Add comment"),
     },
     blockedReason: () => {
-      const { block } = readSaveFacts(snapshot, resolveConversationKey);
-      return block ? saveBlockReason(block) : null;
+      const { block } = readSaveFacts(
+        snapshot,
+        resolveConversationKey,
+        screenshot,
+      );
+      return block ? saveBlockReason(block, isScreenshot) : null;
     },
     save: async (payload): Promise<InlineAskSaveResult> => {
-      const facts = readSaveFacts(snapshot, resolveConversationKey);
+      const facts = readSaveFacts(snapshot, resolveConversationKey, screenshot);
       if (facts.block || !facts.draft.ok || facts.conversationKey === null)
         return {
           ok: false,
-          error: saveBlockReason(facts.block || "no_position"),
+          error: saveBlockReason(facts.block || "no_position", isScreenshot),
         };
       await initAgentSubsystem();
       const outcome = await getAgentApi().saveSelectionAnnotation({
@@ -518,6 +544,7 @@ function buildInlineAskSaveSetup(
         libraryID: facts.libraryID,
         conversationKey: facts.conversationKey,
         selection: facts.draft.selection,
+        annotationType: isScreenshot ? "image" : "highlight",
         color: payload.color,
         comment: payload.comment,
       });
@@ -536,10 +563,29 @@ function buildInlineAskSaveSetup(
   };
 }
 
+/** A screenshot card's capture: the picture and where it sits on its page. */
+export type InlineAskScreenshot = {
+  dataUrl: string;
+  region: ReaderRegionOnPage | null;
+};
+
+/** "Ratzon et al., 2024 · page 4" for a screenshot; the source alone else. */
+function screenshotSourceLabel(
+  snapshot: InlineAskPopupSnapshot,
+  isScreenshot: boolean,
+): string {
+  const source = readInlineAskSourceLabel(snapshot.readerItemId);
+  if (!isScreenshot || !snapshot.pageLabel) return source;
+  const page = t("page {label}").replace("{label}", snapshot.pageLabel);
+  return source ? `${source} · ${page}` : page;
+}
+
 export function openInlineAskCardForReader(params: {
   doc: Document;
   anchor: ReaderOverlayAnchor;
   snapshot: InlineAskPopupSnapshot;
+  /** Makes it a screenshot card: the picture takes the passage's place. */
+  screenshot?: InlineAskScreenshot;
   /** The item whose selected reasoning level applies (the paper). */
   reasoningItemId: number;
   /** The reader panel's conversation; Save files its change there. */
@@ -547,7 +593,7 @@ export function openInlineAskCardForReader(params: {
   /** Runs Continue in sidebar in the reader's panel. */
   reachPanel?: InlineAskPanelReach;
 }): InlineAskCardHandle {
-  const { snapshot } = params;
+  const { snapshot, screenshot } = params;
   const state = {
     choice: resolveInlineAskModelChoice(params.reasoningItemId),
   };
@@ -557,24 +603,46 @@ export function openInlineAskCardForReader(params: {
         ? { target: state.choice.target, reasoning: state.choice.reasoning }
         : null,
     noModelMessage: t("Inline Ask needs an API model."),
+    ...(screenshot
+      ? {
+          systemMessage: INLINE_ASK_SCREENSHOT_SYSTEM_MESSAGE,
+          images: [screenshot.dataUrl],
+          noImageMessage: t(
+            "This model cannot read pictures. Pick a model that can from the model menu.",
+          ),
+        }
+      : {}),
     getContext: async () =>
-      buildInlineAskContext({
-        paper: snapshot.paperContext,
-        selectedText: snapshot.selectedText,
-        pageLabel: snapshot.pageLabel,
-        surroundingText: await resolveInlineAskSurroundingText({
-          resolveAnchorText: () => resolveAnchorText(snapshot),
-          getCachedPageText: () =>
-            readCachedPageText(snapshot.readerItemId, snapshot.pageIndex),
-          timeoutMs: INLINE_ASK_CONTEXT_TIMEOUT_MS,
-        }),
-      }),
+      screenshot
+        ? // A picture has no text to anchor; its page's text explains it.
+          buildInlineAskContext({
+            paper: snapshot.paperContext,
+            selectedText: "",
+            pageLabel: snapshot.pageLabel,
+            surroundingText: readCachedPageText(
+              snapshot.readerItemId,
+              snapshot.pageIndex,
+            ).slice(0, INLINE_ASK_PAGE_TEXT_MAX_CHARS),
+          })
+        : buildInlineAskContext({
+            paper: snapshot.paperContext,
+            selectedText: snapshot.selectedText,
+            pageLabel: snapshot.pageLabel,
+            surroundingText: await resolveInlineAskSurroundingText({
+              resolveAnchorText: () => resolveAnchorText(snapshot),
+              getCachedPageText: () =>
+                readCachedPageText(snapshot.readerItemId, snapshot.pageIndex),
+              timeoutMs: INLINE_ASK_CONTEXT_TIMEOUT_MS,
+            }),
+          }),
   });
+  const sendKeys = sendKeyLabels();
   const handle = openInlineAskOverlay({
     doc: params.doc,
     anchor: params.anchor,
     selectedText: snapshot.selectedText,
-    sourceLabel: readInlineAskSourceLabel(snapshot.readerItemId),
+    image: screenshot?.dataUrl,
+    sourceLabel: screenshotSourceLabel(snapshot, Boolean(screenshot)),
     prompts: getInlineAskQuickPrompts(),
     model: state.choice?.line ?? null,
     modelPicker: createInlineAskModelPicker(params.reasoningItemId, state),
@@ -592,16 +660,22 @@ export function openInlineAskCardForReader(params: {
       },
     },
     labels: {
-      placeholder: t("Ask about the selection"),
+      placeholder: screenshot
+        ? t("Ask about the screenshot")
+        : t("Ask about the selection"),
       followUpPlaceholder: t("Ask a follow-up"),
-      hint: t("Enter to send · Shift+Enter for a new line · Esc to close"),
+      hint: t("{send} to send · {newline} for a new line · Esc to close")
+        .replace("{send}", sendKeys.send)
+        .replace("{newline}", sendKeys.newline),
       send: t("Send"),
-      reading: t("Reading the selection…"),
+      reading: screenshot
+        ? t("Reading the screenshot…")
+        : t("Reading the selection…"),
+      screenshotAlt: t("Screenshot"),
       discard: t("Discard"),
       close: t("Close"),
       continueInSidebar: t("Continue in sidebar"),
       saveAsAnnotation: t("Save as annotation"),
-      reasoningEffort: t("Reasoning effort"),
       more: t("More"),
       textSize: t("Text size"),
       resetTextSize: t("Reset to 100%"),
@@ -610,7 +684,11 @@ export function openInlineAskCardForReader(params: {
     textSize: readInlineAskTextSize(),
     onTextSizeChange: saveInlineAskTextSize,
     runTurn,
-    save: buildInlineAskSaveSetup(snapshot, params.resolveConversationKey),
+    save: buildInlineAskSaveSetup(
+      snapshot,
+      params.resolveConversationKey,
+      screenshot,
+    ),
     continueInSidebar: params.reachPanel
       ? createInlineAskContinueInSidebar({
           snapshot,
@@ -623,6 +701,7 @@ export function openInlineAskCardForReader(params: {
                 }
               : null,
           reachPanel: params.reachPanel,
+          images: screenshot ? [screenshot.dataUrl] : undefined,
         })
       : undefined,
     createAbortController: () => {

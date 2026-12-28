@@ -59,6 +59,10 @@ import {
   type HotTurnSteerResult,
 } from "./hotTurnSteering.js";
 import { probeAccountQuota } from "./account-quota.js";
+import {
+  closeControlOnlyQuery,
+  openControlOnlyPrompt,
+} from "./control-only-prompt.js";
 
 type QueryFunction = (args: {
   prompt: string | AsyncIterable<SDKUserMessage>;
@@ -1545,7 +1549,10 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
           hotEntry?.lastUsageSnapshot,
       );
     const createProfilingEvent = this.createProfilingEvent.bind(this);
-    if (localPdfs.length) {
+    // A raw-PDF turn and a turn of a chat that is never saved both run on a
+    // session of their own that is not kept: no warm process, no resume.
+    const unsavedSession = metadata.unsavedSession === true;
+    if (localPdfs.length || unsavedSession) {
       await this.invalidateHotRuntimePreservingMounts(request.conversationKey);
       const stream = await this.startColdTurn(
         {
@@ -1561,7 +1568,9 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
       async function* withProfiling() {
         yield createProfilingEvent(
           request.conversationKey,
-          "runtime.start_turn.local_pdf_ephemeral",
+          unsavedSession
+            ? "runtime.start_turn.unsaved_session"
+            : "runtime.start_turn.local_pdf_ephemeral",
           hotEntrySnapshot,
         );
         for await (const event of stream.events) yield event;
@@ -2840,32 +2849,22 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
       Array.isArray(requestedSources) && requestedSources.length > 0
         ? requestedSources
         : (this.options.settingSources ?? ["user", "project", "local"]);
+    const control = openControlOnlyPrompt();
+    let session: QueryWithMcpStatus | undefined;
     try {
       const query = this.options.queryImpl ?? (await this.loadQuery());
-      const session = query({
-        prompt: "",
+      session = query({
+        prompt: control.prompt,
         options: {
           cwd: this.options.cwd ? resolve(this.options.cwd) : process.cwd(),
           settingSources,
           permissionMode: this.options.permissionMode,
+          // A catalog read is not a chat: it leaves no session file.
+          persistSession: false,
         },
       }) as QueryWithMcpStatus;
-      if (typeof session.mcpServerStatus !== "function") {
-        try {
-          await session.return(undefined);
-        } catch {}
-        try {
-          session.close();
-        } catch {}
-        return [];
-      }
+      if (typeof session.mcpServerStatus !== "function") return [];
       const statusesRaw = await session.mcpServerStatus();
-      try {
-        await session.return(undefined);
-      } catch {}
-      try {
-        session.close();
-      } catch {}
       return Array.isArray(statusesRaw)
         ? statusesRaw
             .map((entry) => this.normalizeMcpServerStatus(entry))
@@ -2873,6 +2872,8 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
         : [];
     } catch {
       return [];
+    } finally {
+      closeControlOnlyQuery(session, control.stop);
     }
   }
 
@@ -3052,6 +3053,10 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
     const allowedTools = localPdfs.length
       ? mergedAllowedTools?.filter((tool) => tool !== "Read")
       : mergedAllowedTools;
+    // Claude Code writes no session file for a raw-PDF turn or for a chat
+    // the plugin never saves, and such a turn never continues or resumes one.
+    const sessionIsKept =
+      localPdfs.length === 0 && metadata.unsavedSession !== true;
     // Every turn gets the callback, Bypass included: the mode can change
     // while the turn runs, and a stricter mode must still be able to ask.
     const canUseTool = async (
@@ -3141,8 +3146,8 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
           "thinking-display": "summarized",
         },
         maxTurns: this.options.maxTurns,
-        continue: localPdfs.length ? false : this.options.continue,
-        persistSession: localPdfs.length ? false : undefined,
+        continue: sessionIsKept ? this.options.continue : false,
+        persistSession: sessionIsKept ? undefined : false,
         systemPrompt: buildClaudeCodeSystemPrompt(
           [
             this.options.appendSystemPrompt,
@@ -3158,7 +3163,7 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
             .filter((entry): entry is string => Boolean(entry && entry.trim()))
             .join("\n\n") || undefined,
         ),
-        resume: localPdfs.length ? undefined : providerSessionId,
+        resume: sessionIsKept ? providerSessionId : undefined,
         abortController: request.signal
           ? this.createAbortController(request.signal)
           : undefined,
@@ -3540,14 +3545,17 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
     generation: number;
   }): Promise<ClaudeModelDiscovery> {
     let session: Query | undefined;
+    const control = openControlOnlyPrompt();
     try {
       const query = this.options.queryImpl ?? (await this.loadQuery());
       session = query({
-        prompt: "",
+        prompt: control.prompt,
         options: {
           cwd: input.cwd,
           settingSources: input.settingSources,
           permissionMode: this.options.permissionMode,
+          // A catalog read is not a chat: it leaves no session file.
+          persistSession: false,
         },
       }) as Query;
       // A wedged CLI can leave supportedModels() pending forever, which pins
@@ -3591,6 +3599,7 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
       try {
         session?.close();
       } catch {}
+      control.stop();
       try {
         if (session) {
           const teardownTimeoutMs =
@@ -3624,23 +3633,21 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
     const cacheKey = `${options?.providerKey || "default"}::${settingSources.join(",")}`;
     const cached = this.commandInfoCache.get(cacheKey);
     if (cached && Date.now() < cached.expiresAt) return cached.commands;
+    const control = openControlOnlyPrompt();
+    let session: Query | undefined;
     try {
       const query = this.options.queryImpl ?? (await this.loadQuery());
-      const session = query({
-        prompt: "",
+      session = query({
+        prompt: control.prompt,
         options: {
           cwd: this.options.cwd ? resolve(this.options.cwd) : process.cwd(),
           settingSources,
           permissionMode: this.options.permissionMode,
+          // A catalog read is not a chat: it leaves no session file.
+          persistSession: false,
         },
       }) as Query;
       const commandsRaw = await session.supportedCommands();
-      try {
-        await session.return(undefined);
-      } catch {}
-      try {
-        session.close();
-      } catch {}
       const commands = Array.isArray(commandsRaw) ? commandsRaw : [];
       this.commandInfoCache.set(cacheKey, {
         commands,
@@ -3649,6 +3656,8 @@ export class ClaudeAgentSdkRuntimeClient implements ClaudeCodeRuntimeClient {
       return commands;
     } catch {
       return [];
+    } finally {
+      closeControlOnlyQuery(session, control.stop);
     }
   }
 

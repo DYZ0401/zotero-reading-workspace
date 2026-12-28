@@ -1,10 +1,12 @@
 pref("enable", true);
 pref("logLevel", "warn");
 pref("sidebarLayout", "stacked");
-pref("standaloneSidebarWidth", 220);
+pref("standaloneSidebarWidth", 266);
+pref("standaloneChatWidth", "");
 pref("standalonePinnedPapers", "");
 pref("standaloneSidebarSectionOptions", "");
 pref("standaloneSidebarPinnedCollapsed", false);
+pref("taskProgressStripShown", true);
 pref("standaloneSidebarGroupOrder", "upstream,codex,claude_code");
 pref("standaloneSidebarCollapsedGroups", "");
 pref("input", "This is input");
@@ -14,6 +16,7 @@ pref("model", "gpt-4o-mini");
 pref("modelProviderGroups", "");
 pref("modelProviderGroupsMigrationVersion", 0);
 pref("lastUsedModelEntryId", "");
+pref("recentModelEntryIds", "");
 pref("readerChoiceAgent", "");
 pref("readerChoiceCodex", "");
 pref("readerChoiceClaude", "");
@@ -26,6 +29,16 @@ pref("systemPrompt", "");
 pref("memoryEnabled", true);
 pref("showPopupAddText", true);
 pref("showPopupInlineAsk", true);
+pref("shortcutOpenStandalone", "Accel+Shift+J");
+pref("shortcutScreenshotAsk", "Accel+Shift+X");
+pref("shortcutZoomIn", "Accel+=");
+pref("shortcutZoomOut", "Accel+-");
+pref("shortcutZoomReset", "Accel+0");
+pref("shortcutSaveChatNote", "Accel+S");
+// "auto": follows the send key (keyboardShortcuts.ts).
+pref("shortcutSteer", "auto");
+// "enter" or "accelEnter": which key sends a message.
+pref("sendKey", "enter");
 pref("noteIncludeUserPrompt", true);
 pref("inlineAskPrompts", "");
 pref("inlineAskDeletedPrompts", "");
@@ -52,6 +65,7 @@ pref("claudeCodeNodePath", "");
 pref("claudeCodeCliPath", "");
 pref("claudeCodeBridgeExtraArgs", "");
 pref("claudeCodeLegacyDaemonNoticeShown", false);
+pref("modelPickerDoubleClickUsed", false);
 pref("claudeCodeLegacyDaemonCheck", true);
 pref("agentClaudeConfigSource", "default");
 pref("agentPermissionMode", "safe");
@@ -113,6 +127,7 @@ pref("claudeCodeReasoning", "auto");
 pref("claudeCodeBlockStreaming", false);
 pref("claudeCodeAutoCompact", false);
 pref("claudeCodeAutoCompactThreshold", 50);
+pref("agentAutoCompact", "");
 pref("obsidianVaultPath", "");
 pref("obsidianTargetFolder", "Zotero Notes");
 pref("obsidianAttachmentsFolder", "assets");
@@ -137,11 +152,37 @@ pref("mineruExcludePatterns", "");
 pref("libraryTextIndexEnabled", true);
 pref("libraryTextIndexBudgetMB", 500);
 pref("lastSeenVersion", "");
+// Offer beta versions in the chat window's version pill: "on", "off", or
+// "" when never chosen (then on only while running a beta). Not a boolean:
+// Gecko drops a value equal to the default, which would lose "off".
+pref("betaUpdates", "");
 pref("codexZoteroMcpBearerToken", "");
 // Which MCP tool groups this server lists: core always, plus any of
 // literature, write, agent, or "all". Kept narrow because a catalog is paid
 // for on every request.
 pref("mcpToolGroups", "core,literature");
+// Multi-device sync (src/services/sync). All of it is this computer's own
+// state: the switch and choices, its sync ID and name, and what it last
+// wrote and read.
+pref("syncEnabled", false);
+pref("syncData", true);
+pref("syncIncludeApiKeys", false);
+pref("syncComputerId", "");
+pref("syncComputerName", "");
+pref("syncOwnFile", "");
+pref("syncOwnFilesFile", "");
+pref("syncPictures", "");
+pref("syncPeers", "");
+pref("syncPrefChangeTimes", "");
+pref("syncProviderOrderReceived", "");
+pref("syncRuntimeWanted", "");
+pref("syncSectionLocations", "");
+pref("syncPaused", "");
+pref("syncLastResult", "");
+pref("syncJoinNotice", "");
+pref("yearlyRecapDismissed", "");
+pref("syncCloneNotice", "");
+// Reading Workspace preferences.
 pref("readingWorkspace.agentSystem", "codex");
 pref("readingWorkspace.pdfPrintBrowserPath", "");
 pref("readingWorkspace.selectionAskPrompt", "");

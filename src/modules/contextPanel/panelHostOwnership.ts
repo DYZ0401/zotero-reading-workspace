@@ -5,9 +5,10 @@ import {
   resolveConversationBaseItem,
   resolveConversationSystemForItem,
   resolveDisplayConversationKind,
-  resolvePreferredConversationSystem,
+  resolveSelectionPaperItem,
 } from "./portalScope";
 import { COMPOSER_BOUND_KEYS } from "./composerKeyBindings";
+import { disposeChatMessageViews } from "./chatMessageViews";
 import { getConversationKey } from "./conversationIdentity";
 import type { ConversationSystem } from "../../shared/types";
 import { isRuntimeConversationSystem } from "../../core/conversations/conversationSystems";
@@ -81,18 +82,7 @@ function getReaderTabID(body: Element): string {
 }
 
 function getRawBasePaperItemID(item: Zotero.Item | null | undefined): number {
-  if (!item) return 0;
-  try {
-    if ((item as any).isNote?.()) {
-      return positiveIntOrZero(item.parentID);
-    }
-    if (item.isAttachment?.()) {
-      return positiveIntOrZero(item.parentID) || positiveIntOrZero(item.id);
-    }
-  } catch (_error) {
-    return 0;
-  }
-  return positiveIntOrZero(resolveConversationBaseItem(item)?.id);
+  return positiveIntOrZero(resolveSelectionPaperItem(item)?.id);
 }
 
 function buildHostIdentity(binding: PanelHostBinding): string {
@@ -297,9 +287,9 @@ function resolveScopeForItem(
   const libraryID = positiveIntOrZero(item.libraryID);
   if (!conversationKey || !libraryID) return null;
   return {
-    system:
-      resolveConversationSystemForItem(item) ||
-      resolvePreferredConversationSystem({ item }),
+    // A raw paper is the built-in chat. A runtime preference can already
+    // name the destination while this conversation is still mounted.
+    system: resolveConversationSystemForItem(item) || "upstream",
     conversationKey,
     kind,
     libraryID,
@@ -490,11 +480,20 @@ export function renderPanelOwnershipBlocked(
   root.setAttribute("aria-busy", "true");
   const chatBox = body.querySelector("#llm-chat-box") as HTMLElement | null;
   if (chatBox) {
+    disposeChatMessageViews(chatBox);
     chatBox.replaceChildren();
-    const state = body.ownerDocument?.createElement?.("div");
-    if (state) {
+    // The panel refuses this chat; nothing reloads it on its own, so say
+    // what happened and what the reader can do rather than promise a load.
+    const doc = body.ownerDocument;
+    const state = doc?.createElement?.("div");
+    if (state && doc) {
       state.className = "llm-welcome";
-      state.textContent = "Restoring this conversation…";
+      const message = doc.createElement("div");
+      message.textContent = "This chat isn’t available for the selected item.";
+      const hint = doc.createElement("div");
+      hint.className = "llm-welcome-text";
+      hint.textContent = "Select the item again, or switch to Library chat.";
+      state.append(message, hint);
       chatBox.appendChild(state);
     }
   }
@@ -515,7 +514,7 @@ export function renderPanelOwnershipBlocked(
   }
   const status = body.querySelector("#llm-status") as HTMLElement | null;
   if (status) {
-    status.textContent = "Restoring conversation…";
+    status.textContent = "Chat not available";
     status.className = "llm-status llm-status-sending";
   }
   for (const control of Array.from(

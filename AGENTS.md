@@ -1,6 +1,6 @@
 # AGENTS.md — Zotero Reading Workspace 开发与协作规范
 
-本项目（`zotero-reading-workspace`）基于上游 `yilewang/llm-for-zotero@61f92e6`（v3.9.23）深度定制，面向 Zotero 10（`10.0.*`）提供一体化双语论文阅读、本机多 Agent 协作与研究笔记工作区。
+本项目（`zotero-reading-workspace`）基于上游 `yilewang/llm-for-zotero@6a124469`（v3.9.25）深度定制，面向 Zotero 10（`10.0.*`）提供一体化双语论文阅读、本机多 Agent 协作与研究笔记工作区。
 
 定位原则：**通用优先，个人配置外挂**——内置通用默认项目、标准 11 栏精读模板与自包含中文提示词，开箱即用；个人 Word 参考模板、自定义栏目与附加提示词作为可选配置，缺失不得报错。
 
@@ -24,7 +24,7 @@
 5. **零隐私泄露**
    - API Key、Token、本机私有路径、测试论文样本不得写入仓库、笔记、便携导出 JSON 或打包进 XPI（`scripts/package-release.mjs` 强制审计）。
 6. **架构边界、更新通道与开源许可**
-   - 保持上游固定基线（`61f92e6`）、原插件 ID 及偏好前缀，使用独立手动更新通道（防被上游自动覆盖）。
+   - 保持上游固定基线（`6a124469`）、原插件 ID 及偏好前缀，使用独立手动更新通道（防被上游自动覆盖）。
    - 严格遵守单向分层 `core < foundation < services < agent < modules < reading-workspace < composition root`（0 新增违规）与 0 循环依赖。
    - 遵循 **AGPL-3.0-or-later**，复用的第三方许可文件（如 `vendor/zbr` MIT、`claude-bridge` NOTICE/MIT）必须随 XPI 分发。
 7. **提示词统一收口**

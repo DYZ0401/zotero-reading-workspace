@@ -20,6 +20,7 @@ import { toFileUrl } from "../../utils/localPath";
 import { revealLocalPath } from "../../utils/revealLocalPath";
 import { copyTextToClipboard } from "./clipboard";
 import { mountFigureTabZoom, openFigureViewer } from "./figureViewer";
+import type { FigurePanel } from "../../shared/answerFigureRecipes";
 import { openStandaloneViewerWindow } from "./standaloneMermaidWindow";
 import { openReaderForItem } from "./quoteNavigator";
 import {
@@ -74,6 +75,32 @@ function bytesToArrayBuffer(bytes: Uint8Array): ArrayBuffer {
   ) as ArrayBuffer;
 }
 
+/** Puts a picture on the clipboard; false when this window cannot. */
+export async function copyImageBytesToClipboard(
+  win: Window | null | undefined,
+  bytes: Uint8Array,
+  mimeType: string,
+): Promise<boolean> {
+  const host = win as
+    | (Window & {
+        navigator?: Navigator;
+        ClipboardItem?: new (items: Record<string, Blob>) => ClipboardItem;
+      })
+    | null
+    | undefined;
+  if (!host?.navigator?.clipboard?.write || !host.ClipboardItem) return false;
+  try {
+    const blob = new Blob([bytesToArrayBuffer(bytes)], { type: mimeType });
+    await host.navigator.clipboard.write([
+      new host.ClipboardItem({ [mimeType]: blob }),
+    ]);
+    return true;
+  } catch (err) {
+    appLogger.debug("LLM: Image clipboard write failed, falling back:", err);
+    return false;
+  }
+}
+
 export async function copyGeneratedImageToClipboard(
   body: Element,
   image: GeneratedChatImage,
@@ -84,24 +111,15 @@ export async function copyGeneratedImageToClipboard(
   } catch (err) {
     appLogger.debug("LLM: Generated image read failed, falling back:", err);
   }
-  const win = body.ownerDocument?.defaultView as
-    | (Window & {
-        navigator?: Navigator;
-        ClipboardItem?: new (items: Record<string, Blob>) => ClipboardItem;
-      })
-    | undefined;
-  if (asset?.bytes && win?.navigator?.clipboard?.write && win.ClipboardItem) {
-    try {
-      const blob = new Blob([bytesToArrayBuffer(asset.bytes)], {
-        type: asset.mimeType,
-      });
-      const item = new win.ClipboardItem({ [asset.mimeType]: blob });
-      await win.navigator.clipboard.write([item]);
-      return "image";
-    } catch (err) {
-      appLogger.debug("LLM: Image clipboard write failed, falling back:", err);
-    }
-  }
+  if (
+    asset?.bytes &&
+    (await copyImageBytesToClipboard(
+      body.ownerDocument?.defaultView,
+      asset.bytes,
+      asset.mimeType,
+    ))
+  )
+    return "image";
 
   const source =
     asset?.fileUrl ||
@@ -334,6 +352,7 @@ export async function pickGeneratedImageSavePath(
 }
 
 export type GeneratedImageRenderOptions = {
+  panels?: FigurePanel[];
   onImageLoaded?: () => void;
   onImageActionStatus?: (
     message: string,
@@ -432,7 +451,8 @@ export function buildFlatFigureCaption(image: GeneratedChatImage): {
   if (!image.figure) {
     return {
       kind: t("Picture"),
-      text: basenameOf(image.path) || (image.label || "").trim(),
+      text:
+        image.fileName || basenameOf(image.path) || (image.label || "").trim(),
     };
   }
   const { name, rest } = splitFigureLabel(image.label);
@@ -795,7 +815,8 @@ export function createGeneratedImageFrame(
     const opened = openStandaloneViewerWindow(doc, {
       kind: "image",
       src,
-      alt: img.alt,
+      alt: image.label || img.alt,
+      panels: options.panels,
       caption: viewerCaption,
       appendActions: (parent, targetDoc) => {
         appendGeneratedImageActions(
@@ -811,7 +832,8 @@ export function createGeneratedImageFrame(
     if (opened) return;
     openFigureViewer(figure, {
       src,
-      alt: img.alt,
+      alt: image.label || img.alt,
+      panels: options.panels,
       caption: viewerCaption,
       appendActions: (parent) => {
         appendGeneratedImageActions(
@@ -890,7 +912,7 @@ export function buildFigureSidePanelRequest(
       if (!frame) return;
       root.appendChild(frame);
       const img = frame.querySelector("img") as HTMLImageElement | null;
-      if (img) mountFigureTabZoom(frame, img);
+      if (img) mountFigureTabZoom(frame, img, options.panels);
     },
   };
 }

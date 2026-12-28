@@ -35,13 +35,16 @@ describe("workflow: multiline note patch review and undo", function () {
         blob: new win.Blob([pixels], { type: "image/png" }),
         parentItemID: note.id,
       });
+      // Start in the editor's native form, image size included, so nothing the
+      // editor saves on opening can race the exact before/after and undo
+      // comparisons.
       note.setNote(
-        `<h2>Keep heading</h2><p><strong>First paragraph</strong><img data-attachment-key="${image.key}"/></p><p>Second paragraph</p><p>Keep trailing paragraph.</p>`,
+        '<div data-schema-version="9"><h2>Keep heading</h2>\n' +
+          `<p><strong>First paragraph</strong><img alt="" width="1" height="1" data-attachment-key="${image.key}"></p>\n` +
+          "<p>Second paragraph</p>\n<p>Keep trailing paragraph.</p>\n</div>",
       );
       await note.saveTx();
       const panel = await api.renderPanelForItem(note.id);
-      // Opening the note lets Zotero's editor save it in its own wrapper.
-      await Zotero.Promise.delay(1500);
       await note.reload(["note"], true);
       const before = note.getNote();
       await api.selectNoteEditorText(
@@ -133,6 +136,65 @@ describe("workflow: multiline note patch review and undo", function () {
         stripZoteroNoteWrapper(before),
       );
       assert.deepEqual(note.getAttachments(), [image.id]);
+    } finally {
+      await api.reset();
+      await api.cleanupFixture(fixture);
+    }
+  });
+
+  it("adds a list item when a Markdown patch replaces one item with two", async function () {
+    const api = (Zotero as any).LLMForZotero.api
+      .workflowTest as WorkflowTestApi;
+    await api.reset();
+    const fixture = await api.createItemNoteFixture({
+      title: "Markdown patch parent",
+      pdfTitle: "Markdown patch source",
+      noteHtml:
+        "<h1>List note</h1><ul><li>First point.</li><li>Second point.</li></ul>",
+    });
+    const note = Zotero.Items.get(fixture.noteItemId);
+    try {
+      await initAgentChangeJournal();
+      const tool = (Zotero as any).LLMForZotero.api.agent.getToolDefinition(
+        "note_write",
+      );
+      // What a model sends after reading the note as Markdown.
+      const input = tool.validate({
+        mode: "edit",
+        targetNoteId: note.id,
+        patches: [
+          {
+            findFormat: "markdown",
+            find: "- Second point.",
+            replace: "- Second point.\n- Third point.",
+          },
+        ],
+      });
+      assert.isTrue(input.ok);
+      const context = {
+        request: {
+          conversationKey: fixture.parentItemId,
+          mode: "agent" as const,
+          libraryID: note.libraryID,
+          userText: "Add a third point",
+          activeItemId: note.id,
+        },
+        runId: `markdown-patch:${note.key}`,
+        item: note,
+        modelName: "workflow",
+        currentAnswerText: "",
+      };
+      await tool.planInvocation(input.value, context);
+      await tool.createPendingAction(input.value, context);
+      await tool.execute(input.value, context);
+      await note.reload(["note"], true);
+      const html = note.getNote();
+      assert.match(
+        html,
+        /<ul>\s*<li>\s*(<p>)?First point\.(<\/p>)?\s*<\/li>\s*<li>\s*(<p>)?Second point\.(<\/p>)?\s*<\/li>\s*<li>\s*(<p>)?Third point\.(<\/p>)?\s*<\/li>\s*<\/ul>/,
+        html,
+      );
+      assert.notInclude(html, "- Third", "no list marker is written as text");
     } finally {
       await api.reset();
       await api.cleanupFixture(fixture);

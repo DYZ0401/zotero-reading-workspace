@@ -69,12 +69,27 @@ export type StdioJsonRpcConnectionOptions = {
   onIncoming(message: StdioJsonRpcIncoming): void;
   /** Runs once, synchronously, when the connection starts closing. */
   onClosing?(): void;
+  /**
+   * True while the owner has work running on the child that watches the
+   * child's silence with its own, longer limit, as a turn does. A request
+   * that times out meanwhile fails alone and leaves that judgement to the
+   * work it would otherwise cut off.
+   */
+  hasWorkWithOwnDeadline?(): boolean;
 };
 
 export type StdioJsonRpcRequestOptions = {
   /** 0 or less waits forever. */
   timeoutMs?: number;
-  /** A timed-out request closes the connection unless this is false. */
+  /**
+   * What a timeout says about the child. By default a request that times out
+   * while the child sent nothing at all closes the connection: the child is
+   * taken for dead. A child that kept sending (another request's answer, a
+   * turn's events) is alive, so the request fails alone; so does a request
+   * that times out while the owner's `hasWorkWithOwnDeadline` holds. False
+   * never closes the connection, for a request whose own short wait proves
+   * nothing.
+   */
   failOnTimeout?: boolean;
 };
 
@@ -108,6 +123,8 @@ export class StdioJsonRpcConnection {
   private closeReason: string | undefined;
   private closed = false;
   private didNotifyClose = false;
+  /** Chunks read from the child's stdout so far: its sign of life. */
+  private receivedChunks = 0;
   private readonly redact: (text: string) => string;
 
   constructor(
@@ -128,10 +145,6 @@ export class StdioJsonRpcConnection {
     return this.closed;
   }
 
-  getCloseReason(): string | undefined {
-    return this.closeReason;
-  }
-
   sendRequest(
     method: string,
     params?: unknown,
@@ -144,6 +157,7 @@ export class StdioJsonRpcConnection {
       options.timeoutMs ?? DEFAULT_STDIO_JSON_RPC_REQUEST_TIMEOUT_MS;
     return new Promise((resolve, reject) => {
       const id = this.nextId++;
+      const receivedWhenSent = this.receivedChunks;
       let timeoutId: ReturnType<typeof setTimeout> | null = null;
       this.pendingRequests.set(id, {
         resolve: (value) => {
@@ -164,7 +178,23 @@ export class StdioJsonRpcConnection {
             `Timed out waiting for ${this.options.label} response to ${method} after ${timeoutMs}ms`,
           );
           pending.reject(error);
-          if (options.failOnTimeout !== false) this.close(error, true);
+          // Other requests and running turns share this connection. One
+          // slow answer ends them only when the child has gone silent.
+          if (options.failOnTimeout === false) return;
+          const childWentSilent = this.receivedChunks === receivedWhenSent;
+          const judgedByRunningWork =
+            this.options.hasWorkWithOwnDeadline?.() === true;
+          if (childWentSilent && !judgedByRunningWork) {
+            this.close(error, true);
+            return;
+          }
+          appLogger.warn(
+            `[llm-for-zotero] ${this.options.label}: no response to ${method} after ${timeoutMs}ms; ${
+              childWentSilent
+                ? "running work decides whether the process is dead"
+                : "the process is still sending"
+            }, so the connection stays open`,
+          );
         }, timeoutMs);
       }
       try {
@@ -357,6 +387,7 @@ export class StdioJsonRpcConnection {
           break;
         }
         if (!chunk) break;
+        this.receivedChunks += 1;
         this.lineBuffer += chunk;
         const lines = this.lineBuffer.split("\n");
         this.lineBuffer = lines.pop() ?? "";

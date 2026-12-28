@@ -5,6 +5,8 @@ import { resolveRequestContentInputs } from "../agent/model/messageBuilder";
 import { resolveSharedCodexAppServerPath } from "./binaryPath";
 import { createAbortController } from "../utils/apiHelpers";
 import { readNativeQuestions } from "./nativeQuestions";
+import { JsonRpcResponseError } from "../utils/stdioJsonRpcConnection";
+import { t } from "../utils/i18n";
 import type {
   ChatMessage,
   MessageContent,
@@ -95,6 +97,7 @@ import {
   type CodexPermissionState,
 } from "./permissionState";
 import { getCodexProfileSignature } from "./constants";
+import { isEphemeralConversationKey } from "../shared/conversationKeySpace";
 import {
   assertRequiredCodexZoteroMcpToolsReady,
   buildCodexZoteroMcpThreadConfig,
@@ -2171,7 +2174,7 @@ async function persistProviderSessionId(params: {
     }
     const expected = trimmedString(params.expectedProviderSessionId);
     if (expected !== trimmedString(current.providerSessionId)) return;
-    // The send flow seeds the catalog title. Session writes preserve it.
+    // Session writes pass no title, which keeps the stored one.
     await upsertCodexConversationSummary({
       conversationKey: params.scope.conversationKey,
       libraryID: params.scope.libraryID,
@@ -2481,6 +2484,17 @@ async function ensureCodexThreadCleanup(params: {
   }
 }
 
+// Transient errors and errors about other threads must leave the binding intact.
+function missingStoredThread(error: unknown, threadId: string) {
+  if (!(error instanceof JsonRpcResponseError)) return false;
+  const message = error.message.trim();
+  return [
+    "no rollout found for thread id " + threadId,
+    "thread not found: " + threadId,
+    "thread " + threadId + " not found",
+  ].includes(message);
+}
+
 async function resolveNativeThread(params: {
   proc: CodexAppServerProcess;
   scope: CodexNativeConversationScope;
@@ -2496,6 +2510,7 @@ async function resolveNativeThread(params: {
   /** The Zotero write approval mode a thread created now is bound to. */
   mcpWriteApproval: "writes" | "auto";
   forceReplacement?: boolean;
+  signal?: AbortSignal;
 }): Promise<NativeThreadResolution> {
   const expectedGeneration = getConversationWriteGeneration(
     params.scope.conversationKey,
@@ -2526,6 +2541,7 @@ async function resolveNativeThread(params: {
         resumedThread.threadId !== storedThreadId
           ? resumedThread.threadId
           : undefined;
+      if (params.signal?.aborted) throw createNativeClientAbortError();
       if (resumedThread.threadId !== storedThreadId) {
         if (
           areConversationWritesFrozen(params.scope.conversationKey) ||
@@ -2580,20 +2596,29 @@ async function resolveNativeThread(params: {
         }
         throw error;
       }
-      appLogger.warn(
-        "Codex app-server native: thread/resume failed; starting a new persistent thread",
-        error,
-      );
       if (replacementThreadId) {
         await ensureCodexThreadCleanup({
           proc: params.proc,
           scope: params.scope,
           threadId: replacementThreadId,
         });
+        // The resume worked but saving its changed ID failed.
+        throw error;
       }
-      // A resume failure does not prove that the remote thread is gone. Keep
-      // its exact ID durable before moving to a new thread so a transient
-      // provider outage cannot orphan the old history forever.
+      if (params.signal?.aborted) throw createNativeClientAbortError();
+      if (!missingStoredThread(error, storedThreadId)) {
+        appLogger.warn(
+          "Codex app-server native: keeping the thread after a resume error",
+          error,
+        );
+        throw new Error(
+          t(
+            "Could not resume the Codex thread. The original thread was kept. Send again to retry. If this keeps happening, start a new chat.",
+          ),
+        );
+      }
+      // The provider explicitly reports this thread missing. Keep the
+      // existing cleanup and replacement path for that case.
       const recoveryQueued = await enqueueCodexArchiveRecovery({
         scope: params.scope,
         threadId: storedThreadId,
@@ -2621,6 +2646,8 @@ async function resolveNativeThread(params: {
         params.newThreadDeveloperInstructions ?? params.developerInstructions,
       config: params.config,
       cwd: params.cwd,
+      // A temporary side chat's thread is never written to Codex's history.
+      ephemeral: isEphemeralConversationKey(params.scope.conversationKey),
       permissionExecution: params.permissionExecution,
     });
   } catch (error) {
@@ -3362,6 +3389,10 @@ async function runRegisteredCodexAppServerNativeTurn(
         hooks: params.hooks,
       });
       const storedThreadId = storedSession.threadId;
+      // A temporary side chat runs on a thread Codex does not keep.
+      const temporaryChat = isEphemeralConversationKey(
+        params.scope.conversationKey,
+      );
       const currentTurnHasLocalPdfs = Boolean(
         params.skillContext?.localDocuments?.length,
       );
@@ -3760,6 +3791,9 @@ async function runRegisteredCodexAppServerNativeTurn(
                 turnId = extractCodexAppServerTurnId(turnResult) || "";
                 if (!turnId)
                   throw new Error("Codex app-server did not return a turn ID");
+                // Stop may already have torn down this turn. The transport
+                // still needs its real ID, but must not reopen its controls.
+                if (params.signal?.aborted) return turnId;
                 activeTurnIdentity = { threadId: args.thread.threadId, turnId };
                 steering = openCodexTurnSteering({
                   conversationKey: params.scope.conversationKey,
@@ -3788,7 +3822,7 @@ async function runRegisteredCodexAppServerNativeTurn(
                   },
                 });
                 resolveTurnStarted();
-                if (scopedMcp)
+                if (scopedMcp && !params.signal?.aborted)
                   updateScopedZoteroMcpScope(scopedMcp.token, {
                     runId: turnId,
                   });
@@ -3864,12 +3898,13 @@ async function runRegisteredCodexAppServerNativeTurn(
             unregisterMcpToolActivity();
             await Promise.all(Array.from(pendingMcpActivity));
           }
-          const historyVerified = currentTurnHasLocalPdfs
-            ? undefined
-            : await verifyCodexAppServerThreadHistoryIfDue({
-                proc,
-                threadId: args.thread.threadId,
-              });
+          const historyVerified =
+            currentTurnHasLocalPdfs || temporaryChat
+              ? undefined
+              : await verifyCodexAppServerThreadHistoryIfDue({
+                  proc,
+                  threadId: args.thread.threadId,
+                });
           const diagnostics = buildNativeDiagnostics({
             thread: args.thread,
             profileSignature,
@@ -4074,6 +4109,7 @@ async function runRegisteredCodexAppServerNativeTurn(
             }
             return resolveNativeThread({
               proc,
+              signal: params.signal,
               scope: scopeWithProfile,
               model: params.model,
               effort: reasoningParams.effort,
@@ -4127,7 +4163,12 @@ async function runRegisteredCodexAppServerNativeTurn(
             throw error;
           }
         }
-        if (!rawPdfMode && (!thread.resumed || params.scope.kind === "paper")) {
+        // An unsaved thread has no place in Codex's history to be named in.
+        if (
+          !rawPdfMode &&
+          !temporaryChat &&
+          (!thread.resumed || params.scope.kind === "paper")
+        ) {
           await setNativeThreadName({
             proc,
             threadId: thread.threadId,
@@ -4191,6 +4232,10 @@ async function runRegisteredCodexAppServerNativeTurn(
             })
           : null;
         if (preloadedPaperContext?.quoteCitations.length) {
+          if (scopedMcp)
+            updateScopedZoteroMcpScope(scopedMcp.token, {
+              turnQuoteCitations: preloadedPaperContext.quoteCitations,
+            });
           params.onPreloadedQuoteCitations?.(
             preloadedPaperContext.quoteCitations,
           );

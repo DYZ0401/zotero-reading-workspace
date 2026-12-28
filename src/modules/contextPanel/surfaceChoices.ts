@@ -32,9 +32,9 @@
  * - Side (the standalone window's temporary side chat) keeps its own
  *   in-memory choices, copied from the window's when the side chat starts
  *   (startSideSurfaceChoicesFromStandalone) and never written to prefs. It
- *   always runs on the API runtime ("upstream") and never takes a WebChat
- *   model entry: Claude Code, Codex, and WebChat own provider-side state that
- *   a never-saved chat cannot clean up. A torn window starts no side chats.
+ *   runs on any runtime, on a provider session that is never saved, and
+ *   never takes a WebChat model entry: WebChat drives one browser session,
+ *   which the main chat owns. A torn window starts no side chats.
  *
  * Only the embedded surface writes prefs.
  *
@@ -99,6 +99,7 @@ import {
   encodeReaderSelection,
 } from "../../shared/readerSelection";
 import {
+  getDefaultModelEntry,
   getLastUsedModelEntryId,
   getModelEntryById,
   setLastUsedModelEntryId,
@@ -114,7 +115,6 @@ import {
   type WindowSurface,
 } from "./conversationSelection";
 import {
-  getAvailableModelEntries,
   getLastUsedReasoningLevel,
   getLastUsedReasoningLevelForProvider,
   getLastUsedReasoningLevelsByProvider,
@@ -429,8 +429,6 @@ const conversationSystem = surfaceChoice<ConversationSystem>({
   setPref: setConversationSystemPref,
   normalize: (system) =>
     isRuntimeConversationSystem(system) ? system : "upstream",
-  // The side chat is never saved, so it runs only on the API runtime.
-  side: () => "upstream",
 });
 
 const claudeRuntimeModel = surfaceChoice<string>({
@@ -621,10 +619,7 @@ export function getSelectedModelEntryForSurface(
   if (!excludesWebChat || selected?.authMode !== "webchat") return selected;
   // Side chats and torn windows never run on WebChat: take the first API
   // entry instead.
-  return (
-    getAvailableModelEntries().find((entry) => entry.authMode !== "webchat") ||
-    null
-  );
+  return getDefaultModelEntry((entry) => entry.authMode !== "webchat");
 }
 
 /** The reader the surface picked for a runtime; null for Same as main. */

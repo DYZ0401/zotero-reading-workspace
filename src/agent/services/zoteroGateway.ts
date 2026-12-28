@@ -45,7 +45,10 @@
 import { libraryIndexService } from "../../services/libraryIndexService";
 import type { LibrarySortKey, LibrarySortOrder } from "./librarySortKeys";
 import { resolvePaperScope } from "../../services/libraryIndex/paperScope";
-import type { NoteImageImportInput } from "../../services/notes/noteImages";
+import type {
+  ImportedNoteImage,
+  NoteImageImportInput,
+} from "../../services/notes/noteImages";
 import {
   getSelectedContextAttachment,
   resolveSelectedContextItem,
@@ -514,6 +517,14 @@ export class ZoteroGateway {
     html: string;
   }): Promise<void> {
     return this.noteCapability.restoreNoteHtml(params);
+  }
+
+  /** See `NoteCapability.removeAddedNoteImages`. */
+  async removeAddedNoteImages(params: {
+    noteId: number;
+    keptKeys: readonly string[];
+  }): Promise<void> {
+    return this.noteCapability.removeAddedNoteImages(params);
   }
 
   /** See `ItemCapability.getEditableArticleMetadata`. */
@@ -1425,7 +1436,7 @@ export class ZoteroGateway {
    */
   async importNoteImage(
     params: NoteImageImportInput,
-  ): Promise<{ key: string } | null> {
+  ): Promise<ImportedNoteImage | null> {
     return this.attachmentCapability.importNoteImage(params);
   }
 

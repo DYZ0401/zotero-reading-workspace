@@ -415,7 +415,7 @@ const COPILOT_GITHUB_CLIENT_ID = "Iv1.b507a08c87ecfe98";
 const COPILOT_DEVICE_CODE_URL = "https://github.com/login/device/code";
 const COPILOT_OAUTH_TOKEN_URL = "https://github.com/login/oauth/access_token";
 const COPILOT_TOKEN_URL = "https://api.github.com/copilot_internal/v2/token";
-const DEFAULT_COPILOT_API_BASE = "https://api.githubcopilot.com";
+export const DEFAULT_COPILOT_API_BASE = "https://api.githubcopilot.com";
 
 // =============================================================================
 // Utilities
@@ -3079,13 +3079,14 @@ export function buildOllamaChatPayload(params: {
   };
 }
 
-/** Ollama represents its runtime-managed/unlimited output policy as -1. */
+/**
+ * With no output limit, num_predict is left out: Ollama already defaults it to
+ * -1 locally, and its cloud models reject a negative value.
+ */
 export function resolveOllamaNumPredict(
   policy: OutputRequestPolicy,
 ): number | undefined {
-  if (policy.mode === "numeric") return policy.tokens;
-  if (policy.mode === "unlimited") return -1;
-  return undefined;
+  return policy.mode === "numeric" ? policy.tokens : undefined;
 }
 
 export const OLLAMA_NUM_CTX_MIN_TIER = 4_096;

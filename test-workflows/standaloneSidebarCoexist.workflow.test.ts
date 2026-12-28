@@ -302,6 +302,15 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
     );
   }
 
+  /** Opens the panel's model menu; its model list is on its first page. */
+  function openModelPage(body: HTMLElement): void {
+    const menu =
+      body.querySelector<HTMLElement>("#llm-model-menu") ||
+      body.ownerDocument.querySelector<HTMLElement>("#llm-model-menu");
+    if (!menu?.classList.contains("llm-model-menu-open"))
+      (body.querySelector("#llm-model-toggle") as HTMLButtonElement).click();
+  }
+
   async function selectPanelModel(
     body: HTMLElement,
     entryId: string,
@@ -312,7 +321,7 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
       "#llm-model-toggle",
     ) as HTMLButtonElement | null;
     assert.isOk(toggle, `the ${name} has a model button`);
-    toggle!.click();
+    openModelPage(body);
     let option: HTMLElement | null = null;
     const selector = `#llm-model-menu .llm-model-option[data-entry-id="${entryId}"]`;
     await until(
@@ -336,6 +345,12 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
           readPanelState(null, body.querySelector("#llm-main")),
         )}`,
     );
+    // The pick turns the card back to its effort page and leaves it open;
+    // close it as a user would.
+    const menu =
+      body.querySelector<HTMLElement>("#llm-model-menu") ||
+      body.ownerDocument.querySelector<HTMLElement>("#llm-model-menu");
+    if (menu?.classList.contains("llm-model-menu-open")) toggle!.click();
   }
 
   const selectWindowModel = (entryId: string, model: string) =>
@@ -1688,10 +1703,20 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
   }
 
   function taskRow(body: HTMLElement | null) {
-    const row = body?.querySelector("#llm-task-progress") as HTMLElement | null;
+    // Task progress shows as its chip before the shortcuts, or as its block
+    // above the chat box; the record of the chat shown has the run's state.
+    const key = Number(
+      (body?.querySelector("#llm-main") as HTMLElement | null)?.dataset.itemId,
+    );
+    const seen = (selector: string) => {
+      const node = body?.querySelector(selector) as HTMLElement | null;
+      return Boolean(
+        node && !node.hidden && !node.closest("[hidden]") && node.isConnected,
+      );
+    };
     return {
-      shown: Boolean(row && !row.hidden && !row.closest("[hidden]")),
-      state: row?.dataset.state || "",
+      shown: seen("#llm-shortcuts > .llm-task-chip") || seen("#llm-task-strip"),
+      state: api.getTaskProgressSnapshot(key)?.runState || "",
     };
   }
 
@@ -1971,12 +1996,14 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
     assert.isAbove(expected, 5, "the sidebar sits in the middle of the answer");
 
     (body.querySelector("#llm-popout") as HTMLElement).click();
-    await until(
-      () => Boolean(windowRoot()?.dataset.handlersInitialized),
-      () => "the standalone window opens and mounts its chat",
-    );
     const windowBox = () =>
       windowBody()?.querySelector("#llm-chat-box") as HTMLElement | null;
+    const answer = () => windowBox()?.querySelector(".llm-bubble.assistant");
+    await until(
+      () => Boolean(windowRoot()?.dataset.handlersInitialized && answer()),
+      () => "the standalone window opens and shows the answer",
+    );
+    const firstAnswer = answer();
     await until(
       () => {
         const box = windowBox();
@@ -1990,6 +2017,10 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
     );
     await Zotero.Promise.delay(600);
     const box = windowBox()!;
+    assert.isTrue(
+      answer() === firstAnswer,
+      "loading history and styles kept the first answer mounted",
+    );
     const max = box.scrollHeight - box.clientHeight;
     assert.isAbove(box.scrollTop, 0, "the window chat is not at the top");
     assert.isBelow(box.scrollTop, max - 2, "the window chat is not at the end");
@@ -2060,7 +2091,7 @@ describe("workflow: standalone window coexists with the sidebar chat", function 
 
   async function pickSidebarWebChat(): Promise<void> {
     const body = sidebarBody()!;
-    (body.querySelector("#llm-model-toggle") as HTMLButtonElement).click();
+    openModelPage(body);
     const selector = `#llm-model-menu .llm-model-option[data-entry-id="${WEBCHAT_ENTRY}"]`;
     let option: HTMLElement | null = null;
     await until(
