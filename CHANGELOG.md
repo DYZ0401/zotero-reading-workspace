@@ -2,6 +2,12 @@
 
 本项目基于 `yilewang/llm-for-zotero@6a124469`（`v3.9.25`）定制演进，按阶段归档主要版本变更。
 
+## 3.9.25-reading.4
+
+- **Zotero 10/11 原生语义设计令牌与全界面视觉系统统一**（参考 `zotero-style` / `Ethereal Style`、`zotero-better-notes`、`zotero-pdf-translate`、`Semantic Reader`、`Obsidian PDF++` 与 `ReadPaper` / `alphaXiv` 模式，`src/readingWorkspace/workspace.css`、`src/readingWorkspace/index.ts`）：在 `.rw-shell`、`.rw-panel` 及所有浮层根节点统一 `--rw-*` 语义令牌（移除 Zotero 10 未定义的 `--stroke-secondary`，改为 `--color-panedivider` / `--color-border` 回退）；收口两层顶栏、分组细线分隔、自定义折叠箭头、分段标签、着色 `.rw-interleaved-source`、触感标注色块悬停/当前态光环、`.rw-unit-pending::before` 骨架流光动画（`@keyframes rw-shimmer`，兼顾 `@media (prefers-reduced-motion: reduce)`）、精致浮层/抽屉/画中画/速览条/证据矩阵表格与窄窗响应式规则，并将统一 `@media (prefers-color-scheme: dark)` 置于文末；同步优化 `#rw-reader-iframe-style` 中原生 PDF 阅读器「工作区」按钮与选文浮层的令牌与焦点态（保持既有几何尺寸与 `[hidden]` 强制隐藏）。
+- **交互图标、细线翻译进度条、菜单人体工学与空状态升级**（`src/readingWorkspace/dom.ts` 及各视图/控制器）：新增 `svgIcon`、`setElementIconLabel`（`<svg aria-hidden="true">` + `<span>原标签</span>`，严格保留既有按钮 `textContent`）、`setCloseButtonIcon`、`kbdHint`（`.rw-kbd`）、`emptyState`（`.rw-empty-state`）、`closeSiblingMenus` 与 `computeTranslationProgress`；在 `translationPane.ts` / `translationController.ts` 加入 `.rw-translation-progress` + `.rw-progress-fill` 细线进度条（批量翻译期间增量更新，空闲/完成自动隐藏，零额外请求）；统一 `.rw-menu` 与 `.rw-article-toolbar details` 的点击外部关闭、`Escape` 关闭与兄弟菜单互斥；修正 `skimTriage.ts` 中 `Escape` 处理至冒泡阶段并在顶层菜单/浮层/查找条打开时让位；补齐快捷键提示（`Alt+C`、`Alt+S`、`Alt+←/→`、`Alt+[/]`、`Esc`）、`settingsView.ts` 只读快捷键速查表及各面板无障碍 `aria-label` 与空状态。
+- **回归验证与打包审计**：新增 `test-node/uxHelpers.test.ts`（6 项单测）与 `readingWorkspace.features.workflow.test.ts` 原生断言（图标 `textContent` 保留、下拉菜单互斥/外点/`Esc` 关闭、进度条显示/更新/自动隐藏）。全部静态门禁（`typecheck`、`check:architecture`、`check:cycles`、`check:unused-code`、`check:pref-classification` 243 项偏好、`lint:check`）、16 套 Node 单测（187/187 通过）、7/7 Python Word 导出单测及 4 套隔离 Zotero 11.0 原生工作流（56/56：`annotation` 17/17、`features` 6/6、`interaction` 16/16、`workflow` 17/17）全部通过；安装包 `releases/zotero-reading-workspace-3.9.25-reading.4.xpi`（`4,899,646` 字节，198 文件，SHA-256 `b1ed4c4f1a7c5ead8dbc4fca35bf1e9f68f23acf79395246c4a6fa8a2675bba0`）。
+
 ## 3.9.25-reading.3
 
 - **修复原生 PDF 阅读器工具栏「工作区」按钮溢出与选文浮层换行**（`src/readingWorkspace/index.ts`）：注入幂等样式 `#rw-reader-iframe-style`（卸载时自动清理）覆盖 Zotero 内置 `.toolbar-button { width: 28px; height: 28px }` 限制，为「工作区」按钮补齐 `width: auto`、分栏图标、`[hidden]` 保护与 `:hover`/`:active`/`:focus-visible` 交互态；原生选文浮层改用 `flex-wrap: wrap` 与统一按钮/下拉菜单样式，修复在 `198px` `.selection-popup` 内的水平溢出。
